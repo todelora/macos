@@ -104,8 +104,8 @@ python3 tools/visual_compare.py BASELINE CANDIDATE DIFF      # screenshots again
 
 CI runs the lint and its self-tests (`ui-gate`) and compares the screenshots generated on the runner with the
 committed set in `docs/screenshots/macos` (`ui-visual`): a missing image, a size change or more than 0.002 % of
-pixels changed by more than 8 in any channel fails (`--channel 8`, tightened from 24 on 2026-12-10), and the job
-uploads the new set (`macos-screenshots-ci`) and the diffs (`macos-visual-diff`).
+pixels changed by more than 8 in any channel fails (`--channel 8`, tightened from 24 on 2026-12-10), and the new set
+and the diffs of a failed run go to the rolling prerelease `ci-evidence` (`<run id>-<attempt>-<job>.zip`, kept 14 days).
 
 Visual baselines: the committed screenshots are the reviewed baselines. To change them, push the change to a
 `candidates/<name>` branch: on those branches `ui-visual` does not compare but commits the screenshots it generated
@@ -122,8 +122,8 @@ iPhone set.
 
 ## CI
 
-`.github/workflows/ci.yml` on `macos-15`: kit tests, release app build with environment check (artifact
-`macos-dev-build`), UI gate (design lint and self-tests), screenshots on the runner compared with the baselines (artifacts), Markdown links, gitleaks. The iPhone repository
+`.github/workflows/ci.yml` on `macos-15`: kit tests, release app build with environment check (each push to
+`main` publishes `Todelora-Dev-macOS.zip` on the prerelease `dev-latest`), UI gate (design lint and self-tests), screenshots on the runner compared with the baselines (failure evidence on the prerelease `ci-evidence`), Markdown links, gitleaks. The iPhone repository
 additionally runs the kit tests on the iOS Simulator, XCUITests and the iPhone screenshot set.
 
 ## Not covered yet
