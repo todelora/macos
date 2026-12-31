@@ -35,6 +35,8 @@ jobs:
 
   build-app:
     runs-on: macos-15
+    permissions:
+      contents: write # dev-latest prerelease
     steps:
       - uses: actions/checkout@v7
       - name: Build Todelora Dev.app (release, ad-hoc signed, sandboxed)
@@ -43,16 +45,29 @@ jobs:
         run: |
           codesign --display --entitlements - "build/Todelora Dev.app" | grep -q app-sandbox
           scripts/check-environment.sh "build/Todelora Dev.app"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-dev-build
-          path: build/Todelora-Dev-macOS.zip
+      # Dev build on the rolling "dev-latest" prerelease (no GitHub Actions storage, owner decision 2026-12-31), push to
+      # main only: https://github.com/<owner>/<repo>/releases/download/dev-latest/Todelora-Dev-macOS.zip is the newest one.
+      - name: Publish to dev-latest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/dev-latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 || gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/dev-latest -f sha="$GITHUB_SHA" >/dev/null
+          notes="Todelora Dev for macOS (ad-hoc signed, talks to the Dev environment only). Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)."
+          if gh release view dev-latest >/dev/null 2>&1; then
+            gh release edit dev-latest --prerelease --title "Todelora Dev for macOS (latest)" --notes "$notes"
+          else
+            gh release create dev-latest --prerelease --title "Todelora Dev for macOS (latest)" --notes "$notes" --verify-tag
+          fi
+          gh release upload dev-latest build/Todelora-Dev-macOS.zip --clobber
 
   ui-tests:
     # XCUITest on a GitHub-hosted Mac: the first launch on clean storage (Todo-first desktop spec T02, INST-03) and the
     # choice across a restart. project.yml (XcodeGen) builds the same sources as an Xcode app target for the test.
     runs-on: macos-15
     timeout-minutes: 40
+    permissions:
+      contents: write # ci-evidence prerelease
     steps:
       - uses: actions/checkout@v7
       - name: Tools
@@ -64,12 +79,13 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test -project HeyGendaMac.xcodeproj -scheme HeyGendaMac -destination 'platform=macOS' -derivedDataPath build/dd -resultBundlePath build/ui-tests.xcresult 2>&1 | xcbeautify --renderer github-actions
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: macos-ui-tests
-          path: build/ui-tests.xcresult
-          if-no-files-found: ignore
+      - name: Publish failure evidence to the ci-evidence prerelease
+        if: failure()
+        continue-on-error: true  # a fork pull request has a read-only token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci-evidence.sh macos-ui-tests build/ui-tests.xcresult
 
   ui-gate:
     # Design lint (AL1-SPEC-0014 §11.3): HeyGendaKit's palettes, tags and contrast against the pinned design system,
@@ -89,7 +105,7 @@ jobs:
       contents: write
     # The app's own window captures in both themes (scripts/screenshots.sh, fixed clock, synthetic data) compared with
     # the reviewed baselines in docs/screenshots/macos (AL1-SPEC-0014 §11.4). A difference fails; the new set and the
-    # diffs are uploaded for review. Baselines change only by committing a reviewed set from this job's artifact.
+    # diffs of a failed run go to the ci-evidence prerelease. Baselines change only by a reviewed commit of CI images.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -111,17 +127,13 @@ jobs:
           git diff --cached --quiet && { echo "No changes"; exit 0; }
           git commit -m "Visual candidates from CI run ${GITHUB_RUN_ID} (${GITHUB_SHA::7}) for review [skip ci]"
           git push origin "HEAD:${GITHUB_REF_NAME}"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: macos-screenshots-ci
-          path: docs/screenshots/macos
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: macos-visual-diff
-          path: ${{ runner.temp }}/diff
-          if-no-files-found: ignore
+      - name: Publish failure evidence to the ci-evidence prerelease
+        if: failure()
+        continue-on-error: true  # a fork pull request has a read-only token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci-evidence.sh macos-screenshots docs/screenshots/macos "$RUNNER_TEMP/diff"
 
   docs-links:
     runs-on: ubuntu-latest
