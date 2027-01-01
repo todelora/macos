@@ -178,6 +178,7 @@ public actor SyncEngine {
         set(.syncing)
         do {
             try await push(tenant)
+            await claimPrivateSpaces(tenant)
             try await pull(tenant)
             try mergeDuplicateTags()
             try store.write { try SpaceSync.finishMoves(in: $0) }
@@ -247,6 +248,8 @@ public actor SyncEngine {
             for kind in Kind.allCases {
                 for r in try Store.records(kind, in: db) where r.version == nil && !(remoteIds[kind]?.contains(r.id) ?? false) {
                     if kind == .tagLink, TagLink(json: r.json).removed { continue }
+                    // A Private Space is never sent as a create (the cloud refuses it): one it does not have stays here.
+                    if kind == .spaceConfig, SpaceRules.isPrivate(SpaceConfig(json: r.json)) { continue }
                     try Store.enqueue(kind, r.id, in: db)
                 }
             }
@@ -271,6 +274,36 @@ public actor SyncEngine {
     }
 
     // MARK: - Push
+
+    // MARK: - Private Spaces (BL-094, backend ADR 0011)
+
+    /// Claimed once per engine (app start); a quiet refusal also ends the attempt for this run of the app.
+    private var privateSpacesClaimed = false
+    /// The Private Spaces the last claim answered (empty until a claim succeeded). No address.
+    public private(set) var claimedPrivateSpaces: [ClaimedPrivateSpace] = []
+
+    /// Claims the Private Spaces an operator assigned to the signed-in account's verified address: POST
+    /// /v1/private-spaces/claim in the synced space, which is always the personal one. Idempotent on the server, so it
+    /// runs once per app start, after the push and before the pull that brings a newly provisioned Space (its tag and
+    /// configuration). PERSONAL_SPACE_REQUIRED, ENTITLEMENT_REQUIRED (no sync plan), FORBIDDEN (demo) or an older server
+    /// (404) end the attempt quietly for this run; a network or server error tries again at the next sync. Never stops
+    /// the sync and never sends an address.
+    func claimPrivateSpaces(_ tenant: String) async {
+        guard !privateSpacesClaimed else { return }
+        do {
+            let answer = try await api.call("POST", "/v1/private-spaces/claim", tenant: tenant)
+            claimedPrivateSpaces = (answer.array("private_spaces") ?? []).compactMap(\.object).compactMap { o in
+                guard let id = o.string("space_config_id"), !id.isEmpty else { return nil }
+                return ClaimedPrivateSpace(spaceConfigId: id, displayName: o.string("display_name") ?? "", template: o.string("template") ?? "",
+                                           isNew: o.bool("new") == true)
+            }
+            privateSpacesClaimed = true
+        } catch let e as APIError where !e.isNetwork && (400..<500).contains(e.status) && ![401, 408, 429].contains(e.status) {
+            privateSpacesClaimed = true
+        } catch {
+            // Tried again at the next sync.
+        }
+    }
 
     /// mutation id -> completion record id sent with it (append_completion).
     private var sentCompletions: [String: String] = [:]
@@ -329,6 +362,8 @@ public actor SyncEngine {
         case (nil, true):
             return nil // created and deleted before it ever synced
         case (nil, false):
+            // Only a claim provisions a Private Space; a create would be refused (422 SPACE_NOT_AVAILABLE).
+            if row.kind == .spaceConfig, SpaceRules.isPrivate(SpaceConfig(json: r.json)) { return nil }
             m["action"] = "create"; m["resource"] = .object(local)
         case (let v?, true):
             m["action"] = "delete"; m["base_version"] = .int(v)

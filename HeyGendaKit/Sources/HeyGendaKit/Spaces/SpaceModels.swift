@@ -122,3 +122,11 @@ public struct SpaceError: Error, LocalizedError, Sendable, Equatable {
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
 }
+
+/// One Private Space of the signed-in account, as POST /v1/private-spaces/claim answers it (BL-094). No address.
+public struct ClaimedPrivateSpace: Hashable, Sendable {
+    public let spaceConfigId: String
+    public let displayName: String
+    public let template: String
+    public let isNew: Bool
+}
