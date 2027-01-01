@@ -96,6 +96,8 @@ public final class Store: @unchecked Sendable {
             CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, id UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');
             """)
         }
+        // Adaptive sync (BL-098): when each task field was edited here, until the cloud acknowledged it.
+        m.registerMigration("v2-edit-clocks") { db in try TaskEditClocks.createTable(in: db) }
         return m
     }
 
@@ -172,12 +174,17 @@ public final class Store: @unchecked Sendable {
     /// Writes the object's JSON (keeping its sync state), updates search and records the change for sync.
     static func put(_ kind: Kind, _ json: JSONObject, in db: Database, record change: Bool = true, now: Date = Date()) throws {
         guard let id = json.string("id") else { return }
+        // A local task edit recorded for the cloud: remember when each field changed (automatic conflicts, BL-098).
+        let stamping = try change && kind == .task && value(recordsChangesKey, in: db) == "1"
+        var before: JSONObject?
+        if stamping, let old = try record(.task, id, in: db), old.deletedUtc == nil { before = old.json }
         try db.execute(sql: """
             INSERT INTO records(kind, id, json, modified_utc) VALUES (?, ?, ?, ?)
             ON CONFLICT(kind, id) DO UPDATE SET json = excluded.json, modified_utc = excluded.modified_utc, deleted_utc = NULL
             """, arguments: [kind.rawValue, id, JSONValue.object(json).text, Instant.format(now)])
         try index(kind, json, in: db)
         if change { try enqueue(kind, id, in: db) }
+        if stamping { try TaskEditClocks.stamp(id, before: before, after: json, now: now, in: db) }
     }
 
     /// Marks deleted (a tombstone, so an older copy can't bring it back) and records the delete for sync.
@@ -186,6 +193,9 @@ public final class Store: @unchecked Sendable {
                        arguments: [Instant.format(now), Instant.format(now), kind.rawValue, id])
         try db.execute(sql: "DELETE FROM search WHERE kind = ? AND id = ?", arguments: [kind.rawValue, id])
         if change { try enqueue(kind, id, in: db) }
+        if change, kind == .task, try value(recordsChangesKey, in: db) == "1" {
+            try TaskEditClocks.record(id, keys: [TaskEditClocks.whole], at: now.addingTimeInterval(try TaskEditClocks.offset(in: db)), in: db)
+        }
     }
 
     /// Sync state after the cloud accepted or sent a copy.

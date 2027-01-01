@@ -9,6 +9,7 @@ public struct APIError: Error, LocalizedError, Sendable {
     public let body: JSONObject?
     public var isNetwork: Bool { status == 0 }
     public var retryAfter: Int? { body?.int("retry_after_seconds").map(Int.init) }
+    public var retryAfterSeconds: TimeInterval? { retryAfter.map { TimeInterval($0) } }
     public var errorDescription: String? { message }
 
     public static func network(_ message: String = "No connection.") -> APIError { APIError(status: 0, code: nil, message: message, body: nil) }
@@ -31,6 +32,41 @@ public struct URLSessionTransport: HTTPTransport {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.network() }
         return (data, http)
+    }
+}
+
+/// A transport that can hold a response open and hand over its body line by line (Server-Sent Events, BL-098).
+/// Empty lines are kept: they end an event. Transports without it (test fakes) have no event stream.
+public protocol HTTPLineStreaming: Sendable {
+    func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, Error>)
+}
+
+extension URLSessionTransport: HTTPLineStreaming {
+    public func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, Error>) {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.network() }
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            let reader = Task {
+                do {
+                    var line: [UInt8] = []
+                    for try await byte in bytes {
+                        if byte == 10 {
+                            if line.last == 13 { line.removeLast() }
+                            continuation.yield(String(decoding: line, as: UTF8.self))
+                            line.removeAll(keepingCapacity: true)
+                        } else {
+                            line.append(byte)
+                        }
+                    }
+                    if !line.isEmpty { continuation.yield(String(decoding: line, as: UTF8.self)) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in reader.cancel() }
+        }
+        return (http, stream)
     }
 }
 
@@ -235,6 +271,55 @@ public final class APIClient: @unchecked Sendable {
             }
         }
         throw lastError
+    }
+
+    /// Opens a long-lived response (the sync event stream) and returns its body line by line. Authenticated, with one
+    /// refresh on 401; no failover (the stream reconnects by itself). `idleTimeout`: longest silence before the
+    /// connection counts as dead. A transport without streaming, or an answer that is not `accept`, is "unavailable".
+    public func openLines(_ path: String, tenant: String?, accept: String, idleTimeout: TimeInterval) async throws -> AsyncThrowingStream<String, Error> {
+        guard configured, let base = baseURLs.first else { throw APIError(status: 0, code: "NOT_CONFIGURED", message: "This build has no cloud address.", body: nil) }
+        guard let streaming = transport as? HTTPLineStreaming else {
+            throw APIError(status: 404, code: "SYNC_EVENTS_UNAVAILABLE", message: "Not available.", body: nil)
+        }
+        let expired = lock.withLock { accessToken == nil || accessExpires < Date().addingTimeInterval(30) }
+        if expired { try await refresh() }
+        var attempt = 0
+        while true {
+            var req = URLRequest(url: URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path)!, timeoutInterval: idleTimeout)
+            req.httpMethod = "GET"
+            req.setValue(accept, forHTTPHeaderField: "Accept")
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            if let token = lock.withLock({ accessToken }) { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            if let tenant { req.setValue(tenant, forHTTPHeaderField: "X-Tenant-ID") }
+            let response: HTTPURLResponse
+            let lines: AsyncThrowingStream<String, Error>
+            do {
+                (response, lines) = try await streaming.lines(req)
+            } catch let e as APIError {
+                throw e
+            } catch {
+                throw APIError.network((error as NSError).localizedDescription)
+            }
+            if response.statusCode == 401, attempt == 0 {
+                attempt += 1
+                try await refresh()
+                continue
+            }
+            guard (200..<300).contains(response.statusCode) else {
+                var text = ""
+                for try await line in lines {
+                    text += line + "\n"
+                    if text.count > 16_384 { break }
+                }
+                throw APIClient.error(Data(text.utf8), response)
+            }
+            let type = (response.value(forHTTPHeaderField: "Content-Type") ?? "").split(separator: ";").first
+                .map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+            if !type.isEmpty, type != accept {
+                throw APIError(status: 404, code: "SYNC_EVENTS_UNAVAILABLE", message: "Not available.", body: nil)
+            }
+            return lines
+        }
     }
 
     static func error(_ data: Data, _ response: HTTPURLResponse) -> APIError {

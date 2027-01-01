@@ -157,6 +157,9 @@ public final class AppModel {
     public private(set) var workspace: Workspace
     public private(set) var api: APIClient
     public private(set) var sync: SyncEngine
+    /// When Cloud Sync runs (adaptive sync, BL-098): the server's policy while it offers one, else every few minutes and
+    /// shortly after a local change. Follows the active partition's engine.
+    @ObservationIgnored public private(set) var adaptive: AdaptiveSyncDriver!
     let prefs: UserDefaults
     let secrets: SecretStore
     public let notifier: NotificationScheduler
@@ -237,7 +240,48 @@ public final class AppModel {
         observe()
         reload()
         startTelemetry()
+        adaptive = AdaptiveSyncDriver(engine: sync, api: client, platform: environment.platform) { [weak self] in
+            guard let self else { return }
+            await self.syncNow()
+        }
+        observePresence()
         Task { await configureSync() }
+    }
+
+    /// Foreground presence for adaptive sync: becoming active registers this device (and syncs when it comes back from
+    /// the background); hiding, minimizing or the background sends a background heartbeat; quitting closes.
+    private func observePresence() {
+        let center = NotificationCenter.default
+        func on(_ name: Notification.Name, _ body: @escaping @MainActor (AdaptiveSyncDriver) -> Void) {
+            lifecycleObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let a = self?.adaptive { body(a) } }
+            })
+        }
+        #if os(macOS)
+        on(NSApplication.didBecomeActiveNotification) { $0.activated() }
+        on(NSApplication.didUnhideNotification) { $0.activated(restored: true) }
+        on(NSWindow.didDeminiaturizeNotification) { $0.activated(restored: true) }
+        on(NSApplication.didHideNotification) { $0.backgrounded() }
+        on(NSWindow.didMiniaturizeNotification) { a in
+            // Background only when no window of the app is left on screen.
+            if !NSApplication.shared.windows.contains(where: { $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain }) { a.backgrounded() }
+        }
+        on(NSApplication.willTerminateNotification) { a in Task { await a.closing(timeout: 2) } }
+        #elseif canImport(UIKit)
+        on(UIApplication.didBecomeActiveNotification) { $0.activated() }
+        on(UIApplication.willEnterForegroundNotification) { $0.activated(restored: true) }
+        on(UIApplication.didEnterBackgroundNotification) { $0.backgrounded() }
+        #endif
+    }
+
+    /// Runs the adaptive schedule while Cloud Sync is on for the signed-in account, and stops it otherwise.
+    func updateSyncSchedule() {
+        guard let adaptive else { return }
+        if api.signedIn, api.session?.syncEnabled == true, api.session?.tenantId != nil {
+            adaptive.start()
+        } else if adaptive.running {
+            adaptive.stop()
+        }
     }
 
     // MARK: - Usage statistics (AL1-SPEC-0011 §3–§6, §4 crash-free sessions)
@@ -323,9 +367,16 @@ public final class AppModel {
             MainActor.assumeIsolated {
                 guard let self, (note.object as? Store) === self.workspace.store else { return }
                 self.scheduleReload()
-                self.scheduleSync()
+                self.localChanged()
             }
         }
+    }
+
+    /// A committed write: only a real local edit (a change waiting in the queue) schedules an upload. Pulled changes
+    /// also post, but queue nothing.
+    private func localChanged() {
+        guard api.signedIn, api.session?.syncEnabled == true, workspace.store.outbox().contains(where: { !$0.attempted }) else { return }
+        if let adaptive, adaptive.running { adaptive.localChange() } else { scheduleSync() }
     }
 
     private func scheduleReload() {
@@ -490,7 +541,7 @@ public final class AppModel {
             Task { @MainActor [weak self] in self?.syncStatusChanged(status) }
         }
         await sync.setNotesActive(notesOn)
-        if api.signedIn { scheduleSync(delay: 0.5) }
+        updateSyncSchedule() // a heartbeat and a sync at once when Cloud Sync is on
         // Signed in while the space list was incomplete (AL1-SPEC-0022 section 13): look for the space again.
         if api.signedIn, api.session?.tenantId == nil { try? await resolveSpace() }
         else if api.signedIn { await refreshSpaces() }
@@ -519,11 +570,14 @@ public final class AppModel {
     /// second model on the same folder (an app restart), so the closed model does not keep syncing the same database.
     func close() {
         syncTask?.cancel(); syncTask = nil
+        adaptive?.stop()
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
     }
 
     public func syncNow() async {
+        let started = Date()
         let s = await sync.syncNow()
+        adaptive?.synced(startedAt: started)
         syncStatusChanged(s)
     }
 
@@ -622,10 +676,13 @@ public final class AppModel {
         session = api.session
         partitions.setSyncOn(session?.syncEnabled == true)
         if session?.syncEnabled == true { track(.syncEnabled) }
+        updateSyncSchedule()
         await refreshFileLimits()
     }
 
     public func pauseSync() async {
+        await adaptive?.closing(timeout: 2)
+        adaptive?.stop()
         await sync.pause()
         session = api.session
         partitions.setSyncOn(false)
@@ -656,6 +713,8 @@ public final class AppModel {
                 }
             }
         }
+        await adaptive?.closing(timeout: 2)
+        adaptive?.stop()
         await api.signOut()
         session = nil
         entitlements = nil
@@ -725,6 +784,7 @@ public final class AppModel {
     private func installEngine(_ ws: Workspace) {
         let engine = SyncEngine(workspace: ws, api: api, space: partitions.active.tenantId)
         sync = engine
+        adaptive?.attach(engine)
         let notesActive = notesOn
         Task { await engine.setStatusHandler { status in Task { @MainActor [weak self] in self?.syncStatusChanged(status) } }; await engine.setNotesActive(notesActive) }
     }
@@ -732,7 +792,10 @@ public final class AppModel {
     /// A sync run's state; the session follows when the run changed it (Cloud Sync stopped after access ended).
     private func syncStatusChanged(_ status: SyncStatus) {
         syncStatus = status
-        if status.state == .errorPermanent, let s = api.session, s != session { session = s; if !s.syncEnabled { partitions.setSyncOn(false) } }
+        if status.state == .errorPermanent, let s = api.session, s != session {
+            session = s
+            if !s.syncEnabled { partitions.setSyncOn(false); updateSyncSchedule() }
+        }
         reload()
     }
 
@@ -880,6 +943,7 @@ public final class AppModel {
             if created { syncStatus = await sync.enable(tenantId: target.id); session = api.session; partitions.setSyncOn(session?.syncEnabled == true) }
             else { await syncNow() }
         }
+        updateSyncSchedule()
         return .switched
     }
 
