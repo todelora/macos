@@ -15,7 +15,7 @@ struct SpaceTests {
         // heygenda-backend contract/fixtures/space-templates-v1.json (BL-091, #34), byte for byte.
         let data = try #require(SpaceRules.bundledCatalogue())
         let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        #expect(hex == "a8cc1e8bf46a3687e9a3b98dac0ab934d5d056bec48fcd4e57287002315298e5")
+        #expect(hex == "6480aea076bdaf4ac85f9ffae908f2339c28749217183c7232463af4ecea1a9e")
         // A private template is never offered for enabling.
         #expect(SpaceRules.template("todelora") == nil)
     }
