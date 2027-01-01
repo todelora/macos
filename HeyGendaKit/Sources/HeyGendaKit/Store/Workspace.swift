@@ -512,8 +512,10 @@ public final class Workspace: @unchecked Sendable {
         try? store.write { try Store.put(.tag, tag.json, in: $0) }
     }
 
-    /// Deleting a tag keeps the items. Only the tag is sent; the cloud deletes its links.
+    /// Deleting a tag keeps the items. Only the tag is sent; the cloud deletes its links. A tag a Todelora Space uses is
+    /// kept (the cloud answers TAG_IN_USE): check `spaceUse(ofTag:)` first to say why.
     public func deleteTag(_ id: String) {
+        guard spaceUse(ofTag: id) == nil else { return }
         try? store.write { db in
             for l in try Store.records(.tagLink, in: db) where TagLink(json: l.json).tagId == id {
                 try Store.tombstone(.tagLink, l.id, in: db, record: false)

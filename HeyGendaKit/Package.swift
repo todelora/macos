@@ -17,6 +17,8 @@ let package = Package(
         .target(
             name: "HeyGendaKit",
             dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            // The Spaces catalogue (BL-091): the cloud's contract/fixtures/space-templates-v1.json, copied unchanged.
+            resources: [.copy("Resources/space-templates-v1.json")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(

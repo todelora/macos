@@ -209,6 +209,15 @@ in Settings stays off; Turn on Cloud Sync brings it back. A server that still re
 on this device and retries every 15 minutes. Needs the owner's Mac: a sign-in against DEV with guest tasks (notice,
 tasks on a second device), Turn off / Turn on, and the Account & Cloud section with VoiceOver.
 
+## Todelora Spaces (BL-091, 2027-01-02)
+
+Written on Windows and built and tested on GitHub-hosted macOS runners only; the Swift quality gate ran in CI, not
+locally. The six free Spaces come from the cloud's template fixture, bundled byte for byte (a kit test pins its hash).
+A Space is a tag and a configuration over the same tasks: nothing is copied, completed or rescheduled for the person.
+The sidebar has a Spaces section (the catalogue, then the pinned Spaces); the fixtures turn Home on, so the To-do
+screenshots show it. Needs the owner's Mac: turning Spaces on and off, the poster, a dashboard with VoiceOver and the
+keyboard, My Year carry-over, and two devices enabling the same Space offline against DEV.
+
 ## Known gaps
 
 Nested note folders UI, loading pasted web pictures, repeating events (no contract field),

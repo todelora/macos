@@ -107,6 +107,11 @@ public final class AppModel {
     public private(set) var events: [CalendarEvent] = []
     public private(set) var tags: [Tag] = []
     public private(set) var tagLinks: [TagLink] = []
+    /// Todelora Spaces (BL-091): configurations and items of this partition.
+    public private(set) var spaceConfigs: [SpaceConfig] = []
+    public private(set) var spaceItems: [SpaceItem] = []
+    /// A Space or the catalogue to open in the To-do navigation (set by the Spaces screens, read by TodoNavigation).
+    public var openSpaceRequest: TaskSource?
     public private(set) var syncIssues: [SyncIssue] = []
     public private(set) var outboxCount = 0
     public private(set) var revision = 0
@@ -296,6 +301,13 @@ public final class AppModel {
     /// Records one registry event when usage statistics are on (never otherwise).
     public func track(_ event: TelemetryEvent) { telemetry.track(event) }
 
+    /// Counts a task event (when usage statistics are on), except for tasks of a sensitive Space (Health or a Private
+    /// Space): they stay out of usage statistics (BL-091 privacy).
+    public func trackTask(_ taskId: String, _ event: TelemetryEvent) {
+        if !workspace.isSensitiveTask(taskId) { track(event) }
+    }
+
+
     /// Settings → Privacy & data → Share usage statistics.
     public func setUsageStatistics(_ on: Bool) {
         telemetry.setEnabled(on)
@@ -348,6 +360,8 @@ public final class AppModel {
     /// tag's name).
     public func assignTag(_ tagId: String, objectType: String, ref: String) throws {
         try workspace.assign(tagId: tagId, objectType: objectType, ref: ref)
+        // A task of a sensitive Space (Health, a Private Space) is never counted (BL-091 privacy).
+        if objectType == "task" && workspace.isSensitiveTask(ref) { return }
         if let o = TelemetryEvent.TagObject(rawValue: objectType) { track(.tagApplied(o)) }
         if objectType == "task", let name = tags.first(where: { $0.id == tagId })?.name ?? workspace.tags().first(where: { $0.id == tagId })?.name,
            let color = ColorTag(tagName: name) {
@@ -404,6 +418,12 @@ public final class AppModel {
         events = workspace.events()
         tags = workspace.tags()
         tagLinks = workspace.links()
+        spaceConfigs = workspace.spaceConfigs()
+        spaceItems = workspace.spaceItems()
+        // Reminders of tasks in a sensitive Space never show the task (BL-091 privacy); a task that joins or leaves
+        // one is planned again with the right content.
+        let changed = notifier.setSensitive(Workspace.sensitiveTaskIds(configs: spaceConfigs, links: tagLinks))
+        for t in tasks where changed.contains(t.id) { notifier.sync(task: t) }
         syncIssues = workspace.store.syncIssues()
         outboxCount = workspace.store.outbox().count
         revision += 1
@@ -433,7 +453,7 @@ public final class AppModel {
         let before = task.json
         let completing = !task.completed
         workspace.setCompleted(task.id, completing)
-        track(completing ? .taskCompleted : .taskReopened)
+        trackTask(task.id, completing ? .taskCompleted : .taskReopened)
         if completing {
             offerUndo(task.recurrence != nil && task.dueDate != nil ? "Moved to the next occurrence" : "Completed") { [weak self] in
                 guard let self else { return }
@@ -471,7 +491,7 @@ public final class AppModel {
 
     public func delete(_ task: TodoTask) {
         guard let json = workspace.deleteTask(task.id) else { return }
-        track(.taskDeleted)
+        trackTask(task.id, .taskDeleted)
         offerUndo("Task deleted") { [weak self] in self?.workspace.restore(.task, json) }
     }
 

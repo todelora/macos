@@ -64,7 +64,13 @@ public enum Fixtures {
         try? ws.assign(tagId: family.id, objectType: "task", ref: gift.id)
         let done = try! ws.addTask(title: "Book train to Lyon", listId: inbox.id)
         ws.setCompleted(done.id, true)
-        _ = try! ws.addTask(title: "Fix the bike light", listId: inbox.id)
+        let bike = try! ws.addTask(title: "Fix the bike light", listId: inbox.id)
+        // Todelora Spaces (BL-091): Home turned on, with a routine and a repair (the tasks stay in their lists).
+        if let home = try? ws.enableSpace("home") {
+            try? ws.completeSpaceOnboarding(home.id)
+            try? ws.addTasks(toSpace: home.id, [plants.id, bike.id])
+            _ = try? ws.addSpaceItem(home.id, type: SpaceRules.routine) { $0.title = plants.title; $0.taskIds = [plants.id] }
+        }
 
         // Events this week (timed in the fixture zone; one all-day trip)
         func at(_ day: CalendarDate, _ h: Int, _ m: Int = 0) -> Date { day.at(LocalTime(hour: h, minute: m)).instant(in: ws.zone) }

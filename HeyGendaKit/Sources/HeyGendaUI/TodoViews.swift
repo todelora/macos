@@ -7,12 +7,26 @@ public enum TaskSource: Hashable, Sendable {
     case list(String)
     /// A shared list (AL1-SPEC-0010 §3): its own screen, served from the cloud with an offline copy.
     case shared(String)
+    /// The Todelora Spaces catalogue (BL-091): turn Spaces on or off.
+    case spaces
+    /// One Space's dashboard, by configuration id.
+    case space(String)
 
     public var key: String {
         switch self {
         case .view(let v): return v.rawValue
         case .list(let id): return "list:" + id
         case .shared(let id): return "shared:" + id
+        case .spaces: return "spaces"
+        case .space(let id): return "space:" + id
+        }
+    }
+
+    /// The catalogue or a Space: drawn by the Spaces screens instead of a task list.
+    public var isSpaceArea: Bool {
+        switch self {
+        case .spaces, .space: return true
+        default: return false
         }
     }
 }
@@ -23,6 +37,8 @@ public extension AppModel {
         case .view(let v): return v.title
         case .list(let id): return list(id)?.name ?? "List"
         case .shared(let id): return shared.list(id)?.name ?? "Shared list"
+        case .spaces: return "Spaces"
+        case .space(let id): return spaceConfigs.first { $0.id == id }.map(SpaceRules.displayName) ?? "Space"
         }
     }
 
@@ -37,6 +53,8 @@ public extension AppModel {
             result = TaskRules.sort(tasks.filter { $0.listId == id && TaskRules.statusMatches($0, statusFilter) }, by: sort(for: source))
         case .shared:
             return [] // shared tasks are not local tasks (SharedListScreen)
+        case .spaces, .space:
+            return [] // the Spaces screens read their own tasks
         }
         if let tagFilter {
             let ids = Set(tagLinks.filter { $0.tagId == tagFilter && $0.objectType == "task" }.map(\.objectRef))
@@ -59,6 +77,7 @@ public extension AppModel {
             case .view: created = try workspace.addTask(title: title)
             case .list(let id): created = try workspace.addTask(title: title, listId: id)
             case .shared: created = nil // added in the shared list's own screen
+            case .spaces, .space: created = nil // added in the Space's own screen
             }
         }
         if created != nil { track(.taskCreated(AppModel.telemetryView(source))) }
@@ -86,10 +105,11 @@ public struct TaskListView: View {
     }
 
     public var body: some View {
-        if case .shared(let id) = source {
-            SharedListScreen(listId: id, compact: compact)
-        } else {
-            localBody
+        switch source {
+        case .shared(let id): SharedListScreen(listId: id, compact: compact)
+        case .spaces: SpacesCatalogue(compact: compact)
+        case .space(let id): SpaceScreen(spaceId: id, selection: $selection, compact: compact)
+        default: localBody
         }
     }
 

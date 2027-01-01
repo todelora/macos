@@ -120,6 +120,8 @@ struct HeyGendaMacApp: App {
         s.settingsPage = options.settingsPage
         if let sel = options.select {
             if sel.hasPrefix("search:") { s.search = String(sel.dropFirst(7)) }
+            else if sel == "Spaces" { s.source = .spaces }
+            else if sel.hasPrefix("space:") { s.source = .space(String(sel.dropFirst(6))) }
             else if let t = model.tasks.first(where: { $0.title == sel }) { s.taskSelection = t.id; s.source = t.myDayDate == model.today ? .view(.myDay) : .list(t.listId) }
             else if let n = model.notes.first(where: { $0.title == sel }) { s.noteSelection = n.id }
             else if let src = SmartView.allCases.first(where: { $0.title == sel }) { s.source = .view(src) }
