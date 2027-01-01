@@ -48,9 +48,9 @@ Requirements: macOS 14+, Swift 6 toolchain (Command Line Tools are enough). Deta
 
 ## Related repositories
 
-[todelora/ios](https://github.com/todelora/ios) · [heygenda-windows](https://github.com/todelora/windows) (reference client) ·
-[heygenda-android](https://github.com/todelora/android) · [heygenda-backend](https://github.com/todelora/backend) (API and contract) ·
-[heygenda-www](https://github.com/todelora/www)
+[todelora/ios](https://github.com/todelora/ios) · [todelora/windows](https://github.com/todelora/windows) (reference client) ·
+[todelora/android](https://github.com/todelora/android) · [todelora/backend](https://github.com/todelora/backend) (API and contract) ·
+[todelora/www](https://github.com/todelora/www)
 
 ## Contributing and security
 

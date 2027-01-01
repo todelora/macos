@@ -1,4 +1,4 @@
-# Feature map and parity matrix: Hey Genda for Mac and iPhone
+# Feature map and parity matrix: Todelora for Mac and iPhone
 
 One table for both Apple clients, because they share `HeyGendaKit` (core and SwiftUI). The Mac follows the
 **Windows** app, the iPhone follows the **Android** app. IDs match the Windows and Android maps (`TODO-…`, `NOTE-…`).
