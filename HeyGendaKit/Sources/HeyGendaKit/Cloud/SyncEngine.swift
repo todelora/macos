@@ -69,6 +69,44 @@ public actor SyncEngine {
     public private(set) var notesActive = true
     public func setNotesActive(_ active: Bool) { notesActive = active }
 
+    // MARK: - Adaptive sync (BL-098)
+
+    /// The server merges stale task edits itself (heartbeat `capabilities.auto_resolve`): task mutations then carry
+    /// `conflict_policy: auto` with their original edit times and only the fields that changed, and the answer is always
+    /// applied: no conflict copy, no prompt. Off (older servers): version conflicts as before.
+    public private(set) var autoResolve = false
+    public func setAutoResolve(_ on: Bool) { autoResolve = on }
+
+    /// Server time minus this device's time (heartbeat), applied to edit times stamped from now on. Kept with the data.
+    public func setClockOffset(_ seconds: TimeInterval) {
+        guard !closed else { return }
+        store.setValue(String(seconds), for: TaskEditClocks.offsetKey)
+    }
+
+    /// A push answered `sync_hint` (an automatic merge met a concurrent change): the schedule shortens for a while.
+    public var onSyncHint: (@Sendable (SyncHint) -> Void)?
+    public func setSyncHintHandler(_ handler: (@Sendable (SyncHint) -> Void)?) { onSyncHint = handler }
+
+    /// The hint of the current run's last push.
+    private var runHint: SyncHint?
+    /// mutation id -> the edit stamps sent with it (forgotten once acknowledged).
+    private var sentStamps: [String: [String: Date]] = [:]
+
+    /// The space to talk to about this engine's data now: signed in, Cloud Sync on, the session in this engine's space.
+    public func activeTenant() -> String? {
+        guard !closed, api.signedIn, api.session?.syncEnabled == true else { return nil }
+        return sessionSpace()
+    }
+
+    /// The change cursor (sent with the heartbeat: `changes_pending`).
+    public func cursor() -> String? { store.value(SyncEngine.cursorKey) }
+
+    /// The event stream said `revoked`: handled exactly like TENANT_NOT_FOUND (sync stops, data stays).
+    @discardableResult
+    public func accessRevoked() -> SyncStatus {
+        fail(APIError(status: 404, code: "TENANT_NOT_FOUND", message: "You no longer have access to this space.", body: nil))
+    }
+
     private func set(_ state: SyncState, _ message: String? = nil, synced: Bool = false) {
         status = SyncStatus(state: state, lastSynced: synced ? Date() : status.lastSynced, message: message)
         onStatus?(status)
@@ -146,7 +184,10 @@ public actor SyncEngine {
             // Conflict copies are created while pushing, and each task change carries one completion record (history
             // made before Cloud Sync included): send what is waiting in this same run, in a bounded number of rounds.
             var rounds = 0
+            runHint = nil
             while rounds < 20, store.outbox().contains(where: { !$0.attempted }) { try await push(tenant); rounds += 1 }
+            // A merge hint from these pushes: pull once more now (the run's pull came before it). Never more.
+            if runHint?.pullNow == true { try await pull(tenant) }
             let waiting = store.outbox().count
             set(.synced, waiting > 0 ? "\(waiting) changes still waiting" : nil, synced: true)
         } catch let e as APIError {
@@ -233,12 +274,17 @@ public actor SyncEngine {
     private var sentCompletions: [String: String] = [:]
 
     func push(_ tenant: String) async throws {
+        sentStamps.removeAll()
         let pending = store.outbox().sorted { ($0.kind.pushOrder, $0.seq) < ($1.kind.pushOrder, $1.seq) }
         var batch: [(OutboxRow, JSONObject)] = []
         var bytes = 0
         for row in pending {
             guard let mutation = try mutation(for: row) else {
-                try store.write { try Store.completeOutbox(row.kind, row.id, mutationId: row.mutationId, in: $0) }
+                // Created and deleted before it ever synced, or (automatic resolution) nothing the cloud keeps changed.
+                try store.write { db in
+                    try Store.completeOutbox(row.kind, row.id, mutationId: row.mutationId, in: db)
+                    if row.kind == .task, try !self.dirty(.task, row.id, in: db) { try TaskEditClocks.drop(row.id, in: db) }
+                }
                 continue
             }
             if row.kind == .note { try await uploadPictures(tenant, mutation) }
@@ -260,6 +306,10 @@ public actor SyncEngine {
         let results = (response.array("results") ?? []).compactMap(\.object)
         for (i, result) in results.enumerated() where i < mutations.count {
             try handle(mutations[i].0, result)
+        }
+        if let hint = SyncHint.parse(response.object("sync_hint")) {
+            runHint = hint
+            onSyncHint?(hint)
         }
     }
 
@@ -286,15 +336,88 @@ public actor SyncEngine {
                 sentCompletions[row.mutationId] = obj.string("id")
             }
         }
+        if autoResolve && row.kind == .task { return try autoMutation(row, m, record: r, local: local) }
+        return m
+    }
+
+    /// Automatic resolution (BL-098): the server lets a field changed here win only if this edit is the later one, so a
+    /// patch carries only what this device changed since the server copy; collections go as whole arrays. `edited_at` is
+    /// the task's latest local edit and `field_edited_at` the edit of each field or item, as stamped when the edit was
+    /// saved. Nil: nothing to send.
+    func autoMutation(_ row: OutboxRow, _ base: JSONObject, record r: StoredRecord, local: JSONObject) throws -> JSONObject? {
+        var m = base
+        if m.string("action") == "patch" {
+            guard let changes = TaskEditClocks.autoDiff(remote: r.remote, local: local) else {
+                if sentCompletions[row.mutationId] != nil {
+                    // A completion still has to go: send it with the unchanged task (its modified time only).
+                    var touch: JSONObject = ["id": .string(row.id)]
+                    if let mod = local["modifiedUtc"] { touch["modifiedUtc"] = mod }
+                    m["changes"] = .object(touch)
+                    return try stampMutation(row, m, local: local)
+                }
+                return nil
+            }
+            m["changes"] = .object(changes)
+        }
+        return try stampMutation(row, m, local: local)
+    }
+
+    private func stampMutation(_ row: OutboxRow, _ base: JSONObject, local: JSONObject) throws -> JSONObject {
+        var m = base
+        let modified = Instant.parse(local.string("modifiedUtc"))
+        // Written without a change notice: stamping an old entry is bookkeeping, not an edit to sync.
+        let (whole, stamps) = try store.db.write { db -> (Date, [String: Date]) in
+            let w = try TaskEditClocks.whole(row.id, modified: modified, in: db)
+            return (w, try TaskEditClocks.stamps(row.id, in: db))
+        }
+        m["conflict_policy"] = "auto"
+        m["edited_at"] = .string(TaskEditClocks.format(whole))
+        if let patch = m.object("changes") {
+            var fields: JSONObject = [:]
+            for (key, at) in stamps.sorted(by: { $0.value > $1.value }) where key != TaskEditClocks.whole {
+                let field = String(key.split(separator: "/", maxSplits: 1).first ?? "")
+                if patch[field] != nil, fields.count < TaskEditClocks.maxKeys { fields[key] = .string(TaskEditClocks.format(at)) }
+            }
+            if !fields.isEmpty { m["field_edited_at"] = .object(fields) }
+        }
+        sentStamps[row.mutationId] = stamps
         return m
     }
 
     private func handle(_ row: OutboxRow, _ result: JSONObject) throws {
         switch result.string("status") {
         case "applied":
+            let auto = sentStamps.removeValue(forKey: row.mutationId)
             try store.write { db in
-                if let record = result.object("record") { try self.applyRecord(row.kind, record, force: true, in: db) }
+                if let stamps = auto {
+                    // Automatically resolved (BL-098): the answer is always applied. `deleted` means gone everywhere;
+                    // the merged record becomes this copy unless the task was edited again meanwhile (that edit goes next,
+                    // on the new base). No conflict copy, no prompt.
+                    try TaskEditClocks.forget(row.id, sent: stamps, in: db)
+                    if result.bool("current_deleted") == true || result.string("resolution") == "deleted" {
+                        try Store.completeOutbox(row.kind, row.id, mutationId: row.mutationId, in: db)
+                        try db.execute(sql: "DELETE FROM outbox WHERE kind = 'task' AND id = ?", arguments: [row.id])
+                        try Store.tombstone(.task, row.id, in: db, record: false)
+                        try TaskEditClocks.drop(row.id, in: db)
+                        self.workspace.reminders.cancel(taskId: row.id)
+                        self.sentCompletions.removeValue(forKey: row.mutationId)
+                        return
+                    }
+                    if let record = result.object("record") {
+                        let editedAgain = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM outbox WHERE kind = 'task' AND id = ? AND mutation_id <> ?",
+                                                           arguments: [row.id, row.mutationId]) ?? 0 > 0
+                        if editedAgain {
+                            try Store.setSynced(.task, row.id, version: record.int("version"), remote: record.object(Kind.task.envelopeKey), in: db)
+                        } else {
+                            try self.applyRecord(row.kind, record, force: true, in: db)
+                        }
+                    }
+                } else if let record = result.object("record") {
+                    try self.applyRecord(row.kind, record, force: true, in: db)
+                }
                 try Store.completeOutbox(row.kind, row.id, mutationId: row.mutationId, in: db)
+                // Sent without automatic resolution: the edit times are not needed any more (nothing else waits).
+                if auto == nil, row.kind == .task, try !self.dirty(.task, row.id, in: db) { try TaskEditClocks.drop(row.id, in: db) }
                 if let cid = self.sentCompletions.removeValue(forKey: row.mutationId) {
                     try db.execute(sql: "UPDATE completions SET sent = 1 WHERE id = ?", arguments: [cid])
                 }

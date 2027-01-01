@@ -190,6 +190,16 @@ is sold. Details: [FEATURE-MAP.md](FEATURE-MAP.md) CLOUD-STORE-01.
    signed-in account with the feature enabled; the screen, quota display and limit errors are implemented but were not
    exercised against DEV (see 4).
 
+## Adaptive sync (BL-098, 2027-01-02)
+
+Written on Windows and built and tested on GitHub-hosted macOS runners only (owner decision 2027-01-02); the Swift
+quality gate ran in CI, not locally. Heartbeat, policy, event stream, automatic task conflicts and the Sync schedule
+preference are in `HeyGendaKit/Cloud/Adaptive` and shared with the iPhone app (mirror with `scripts/sync-kit.sh`).
+Without a server that offers adaptive sync nothing changes: every 5 minutes and 4 s after a local change. Remote
+changes no longer trigger a sync of their own (before, every pulled change scheduled another run 1.5 s later).
+Needs the owner's Mac: a live run against DEV with two devices (events within seconds, batching with one), the
+background heartbeat when hiding or minimizing, and Settings → Sync schedule with VoiceOver.
+
 ## Known gaps
 
 Nested note folders UI, loading pasted web pictures, repeating events (no contract field),

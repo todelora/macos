@@ -208,6 +208,7 @@ struct AccountSettings: View {
                         Button("Turn on Cloud Sync…") { Task { preview = await model.mergePreview() } }
                     }
                 }
+                if s.syncEnabled { SyncScheduleSection() }
                 Section {
                     Button("Sign out…") { confirmSignOut = true }
                     Button("Delete account…", role: .destructive) { confirmDeleteAccount = true }
@@ -283,6 +284,108 @@ struct AccountSettings: View {
             do { try await model.verify(email: email.trimmingCharacters(in: .whitespaces), code: code, challenge: challenge); self.challenge = nil; code = "" }
             catch { self.error = (error as? APIError)?.code == "INVALID_CODE" ? "That code didn't work. Check it, or ask for a new one." : error.localizedDescription }
             busy = false
+        }
+    }
+}
+
+/// Settings → Account & Cloud → Sync schedule (adaptive sync, BL-098): the account's preference in the
+/// `sync.preferences` settings namespace, shared by every device of the account and saved with If-Match. A change made
+/// on another device is shown, never overwritten. A server without the preference shows a note instead.
+struct SyncScheduleSection: View {
+    @Environment(\.palette) var p
+    @Environment(AppModel.self) var model
+    @State private var loaded: (preference: SyncPreference, version: Int64)?
+    @State private var mode: SyncMode = .adaptive
+    @State private var interval = 15
+    @State private var note: String?
+    @State private var status: String?
+    @State private var saving = false
+
+    var body: some View {
+        Section {
+            if loaded != nil {
+                Text("Applies to all your devices. The server may sync faster for a while, for example when you use two devices at once; your choice stays as it is.")
+                    .font(.app(.caption)).foregroundStyle(p.muted)
+                Picker("Schedule", selection: $mode) {
+                    Text("Adaptive (recommended)").tag(SyncMode.adaptive)
+                    Text("Real-time").tag(SyncMode.realtime)
+                }
+                .pickerStyle(.inline)
+                .accessibilityIdentifier("sync-schedule-mode")
+                Text(mode == .adaptive
+                     ? "While this is the only device in use, changes are collected and synced at the interval below. With two devices open, changes sync within seconds."
+                     : "Changes sync within seconds whenever a device is open. Uses more network and battery.")
+                    .font(.app(.caption)).foregroundStyle(p.muted)
+                Picker("Regular interval (Adaptive)", selection: $interval) {
+                    ForEach(SyncPreference.intervals, id: \.self) { m in Text(m == 60 ? "Every hour" : "Every \(m) minutes").tag(m) }
+                }
+                .disabled(mode != .adaptive)
+                .accessibilityIdentifier("sync-schedule-interval")
+                Button("Save schedule") { save() }
+                    .disabled(saving || (loaded?.preference == SyncPreference(mode: mode, intervalMinutes: interval)))
+                    .accessibilityIdentifier("sync-schedule-save")
+                if let status { Text(status).font(.app(.callout)).foregroundStyle(p.muted).accessibilityAddTraits(.updatesFrequently) }
+            } else if let note {
+                Text(note).font(.app(.callout)).foregroundStyle(p.muted)
+            } else {
+                ProgressView().accessibilityLabel("Loading the sync schedule")
+            }
+        } header: {
+            Text("Sync schedule")
+        }
+        .task { await load(nil) }
+    }
+
+    /// What the schedule does right now, in words (never the policy's internals).
+    var describe: String {
+        guard let adaptive = model.adaptive else { return "" }
+        let now = Date()
+        let s = adaptive.schedule
+        guard let policy = s.active(now) else { return "Now: syncing every \(words(s.syncInterval(now))) and shortly after each change." }
+        return policy.batches ? "Now: syncing every \(words(s.syncInterval(now)))." : "Now: changes sync within seconds."
+    }
+
+    func words(_ seconds: TimeInterval) -> String {
+        if seconds >= 60 { let m = Int((seconds / 60).rounded()); return m == 1 ? "minute" : "\(m) minutes" }
+        return "\(Int(seconds.rounded())) seconds"
+    }
+
+    func load(_ message: String?) async {
+        guard let adaptive = model.adaptive, let tenant = model.session?.tenantId else { return }
+        do {
+            let (pref, version) = try await adaptive.client.preference(tenant: tenant)
+            loaded = (pref, version)
+            mode = pref.mode
+            interval = pref.intervalMinutes
+            note = nil
+            status = message ?? describe
+        } catch let e as APIError {
+            loaded = nil
+            note = e.isNetwork ? "The sync schedule cannot be loaded while the cloud is out of reach. Cloud Sync keeps its current schedule."
+                : "This Todelora server does not offer a sync schedule yet. Cloud Sync runs every few minutes and shortly after each change."
+        } catch {
+            loaded = nil
+            note = "The sync schedule cannot be loaded right now. Cloud Sync keeps its current schedule."
+        }
+    }
+
+    func save() {
+        guard let adaptive = model.adaptive, let tenant = model.session?.tenantId, let loaded else { return }
+        saving = true
+        let next = SyncPreference(mode: mode, intervalMinutes: interval)
+        Task {
+            defer { saving = false }
+            do {
+                try await adaptive.client.savePreference(tenant: tenant, next, version: loaded.version)
+                adaptive.refreshPolicy() // the server's policy follows at once, not at the next heartbeat
+                await load("Sync schedule saved.")
+            } catch let e as APIError where e.code == "VERSION_CONFLICT" || e.status == 409 || e.status == 412 {
+                await load("The schedule was changed on another device. This is the current choice; save again to change it.")
+            } catch let e as APIError {
+                status = e.isNetwork ? "Not saved: the cloud cannot be reached right now." : "Not saved: \(e.message)"
+            } catch {
+                status = "Not saved: the cloud cannot be reached right now."
+            }
         }
     }
 }
@@ -507,7 +610,7 @@ struct PrivacySettings: View {
             }
         }
         .formStyle(.grouped)
-        .fileExporter(isPresented: $exporting, document: JSONFile(json: .object(TodoTransfer.export(model.workspace))), contentType: .json, defaultFilename: "heygenda-tasks.json") { _ in }
+        .fileExporter(isPresented: $exporting, document: JSONFile(json: .object(TodoTransfer.export(model.workspace))), contentType: .json, defaultFilename: "todelora-tasks.json") { _ in }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
