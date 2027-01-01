@@ -21,7 +21,7 @@ struct DevServerMigrationTests {
 
     func model(root: URL = AppModelHarness.folder()) -> AppModel {
         AppModel(root: root, environment: BuildEnvironment(name: "dev", fixedAPI: base, feedbackURL: nil, platform: "macos"),
-                 secrets: MemorySecrets(), prefs: AppModelHarness.prefs(), features: .todoOnly(.session))
+                 secrets: MemorySecrets(), prefs: AppModelHarness.prefs(), features: .todoOnly(.session), automaticCloudSync: false)
     }
 
     func signIn(_ m: AppModel, _ email: String) async throws {

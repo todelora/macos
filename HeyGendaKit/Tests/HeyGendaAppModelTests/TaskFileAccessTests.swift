@@ -46,8 +46,10 @@ enum AppModelHarness {
         return secrets
     }
 
-    @MainActor static func model(root: URL = folder(), prefs: UserDefaults = prefs(), secrets: SecretStore, cloud: HTTPTransport) -> AppModel {
-        AppModel(root: root, environment: environment, secrets: secrets, prefs: prefs, features: .todoOnly(.session), transport: cloud)
+    /// `automatic`: Cloud Sync turns itself on at sign-in and start (BL-102). Off by default here: most tests drive the
+    /// merge step by step with `enableSync`.
+    @MainActor static func model(root: URL = folder(), prefs: UserDefaults = prefs(), secrets: SecretStore, cloud: HTTPTransport, automatic: Bool = false) -> AppModel {
+        AppModel(root: root, environment: environment, secrets: secrets, prefs: prefs, features: .todoOnly(.session), transport: cloud, automaticCloudSync: automatic)
     }
 }
 

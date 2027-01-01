@@ -200,6 +200,15 @@ changes no longer trigger a sync of their own (before, every pulled change sched
 Needs the owner's Mac: a live run against DEV with two devices (events within seconds, batching with one), the
 background heartbeat when hiding or minimizing, and Settings → Sync schedule with VoiceOver.
 
+## Cloud Sync on at email sign-in (BL-102, 2027-01-02)
+
+Written on Windows and built and tested on GitHub-hosted macOS runners only; the Swift quality gate ran in CI, not
+locally. Signing in turns Cloud Sync on (D-047) and Free includes it (D-048): the merge preview and its confirmation are
+gone, guest data joins the account with a notice, and a personal space is created when the account has none. Turn off
+in Settings stays off; Turn on Cloud Sync brings it back. A server that still refuses sync for the plan keeps everything
+on this device and retries every 15 minutes. Needs the owner's Mac: a sign-in against DEV with guest tasks (notice,
+tasks on a second device), Turn off / Turn on, and the Account & Cloud section with VoiceOver.
+
 ## Known gaps
 
 Nested note folders UI, loading pasted web pictures, repeating events (no contract field),

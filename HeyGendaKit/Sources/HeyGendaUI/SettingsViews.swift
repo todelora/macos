@@ -175,7 +175,6 @@ struct AccountSettings: View {
     @State private var challenge: APIClient.Challenge?
     @State private var busy = false
     @State private var error: String?
-    @State private var preview: MergePreview?
     @State private var confirmSignOut = false
     @State private var confirmDeleteAccount = false
 
@@ -194,18 +193,20 @@ struct AccountSettings: View {
                 Section("Cloud Sync") {
                     HStack { SyncBadge(); Spacer(); if let d = model.syncStatus.lastSynced { Text("Last synced \(d.formatted(.relative(presentation: .named)))").font(.app(.caption)).foregroundStyle(p.muted) } }
                     if let m = model.syncStatus.message { Text(m).font(.app(.callout)).foregroundStyle(p.muted) }
-                    Text("Tasks, lists, groups, notes with pictures, note folders, events and tags sync. Background sync is best effort: the system decides when it runs.")
+                    Text("Free with your account. Tasks, lists, groups, notes with pictures, note folders, events and tags sync. Background sync is best effort: the system decides when it runs.")
                         .font(.app(.caption)).foregroundStyle(p.muted)
                     if s.syncEnabled {
                         Button("Sync now") { Task { await model.syncNow() } }
-                        Button("Pause Cloud Sync") { Task { await model.pauseSync() } }
-                    } else if let preview {
-                        Text("This device has \(preview.localTasks) tasks, \(preview.localLists) lists, \(preview.localNotes) notes and \(preview.localEvents) events. They are merged with your cloud data: nothing is replaced or deleted.")
-                            .font(.app(.callout))
-                        Button("Turn on Cloud Sync") { busy = true; Task { await model.enableSync(); busy = false; self.preview = nil } }.disabled(busy)
-                        Button("Cancel", role: .cancel) { self.preview = nil }
+                            .accessibilityIdentifier("cloud-sync-now")
+                        Button("Turn off") { Task { await model.pauseSync() } }
+                            .accessibilityHint("Stops syncing on this device. Your changes stay here and are sent when you turn Cloud Sync on again.")
+                            .accessibilityIdentifier("cloud-sync-off")
                     } else {
-                        Button("Turn on Cloud Sync…") { Task { preview = await model.mergePreview() } }
+                        Text("Cloud Sync is off on this device. Turning it on merges this device's tasks with your cloud tasks: nothing is replaced or deleted.")
+                            .font(.app(.callout)).foregroundStyle(p.muted)
+                        Button("Turn on Cloud Sync") { busy = true; Task { await model.autoSync(chosen: true); busy = false } }
+                            .disabled(busy)
+                            .accessibilityIdentifier("cloud-sync-on")
                     }
                 }
                 if s.syncEnabled { SyncScheduleSection() }
@@ -215,7 +216,7 @@ struct AccountSettings: View {
                 }
             } else {
                 Section {
-                    Text("Todelora works fully on this device. Sign in to sync with your other devices and to use Plan for me. There is no password: we email you a 6-digit code.")
+                    Text("Todelora works fully on this device. Signing in turns on Cloud Sync with your other devices, free, and adds Plan for me. There is no password: we email you a 6-digit code.")
                         .font(.app(.callout)).foregroundStyle(p.muted)
                 }
                 Section("Sign in or create an account") {
@@ -253,11 +254,15 @@ struct AccountSettings: View {
             if let error { Section { Text(error).foregroundStyle(p.danger) } }
         }
         .formStyle(.grouped)
-        .task { await model.refreshAccount() }
+        .task {
+            await model.refreshAccount()
+            // Signed in but not set up yet (offline at sign-in, or the server allows sync now): turn it on, as at sign-in.
+            if model.automaticCloudSync, model.api.signedIn, model.session?.syncEnabled == false { await model.autoSync(chosen: false) }
+        }
         .confirmationDialog("Sign out of Todelora?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out and keep data on this device") { Task { await model.signOut(removeData: false) } }
             Button("Sign out and remove this account's data", role: .destructive) { Task { await model.signOut(removeData: true) } }
-        } message: { Text("Kept data comes back only when this account signs in again. Unsent changes are kept with it.") }
+        } message: { Text("Kept data comes back only when this account signs in again. Unsent changes are kept with it. Cloud Sync is off until you sign in again.") }
         .confirmationDialog("Delete your Todelora account?", isPresented: $confirmDeleteAccount, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
                 Task {

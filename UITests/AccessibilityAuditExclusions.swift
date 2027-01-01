@@ -75,7 +75,7 @@ extension AccessibilityAuditTests {
             contrast("features", "v'Manage your email from Todelora. Email is not available on the Mac yet: Mail shows a page that says so.'",
                      "text-muted on raised 5.2:1 light, 6.9:1 dark"),
             contrast("features", "v'Create and organize standalone notes.'", "text-muted on raised 5.2:1 light, 6.9:1 dark"),
-            contrast("account", "v'Todelora works fully on this device. Sign in to sync with your other devices and to use Plan for me. There is no password: we email you a 6-digit code.'",
+            contrast("account", "v'Todelora works fully on this device. Signing in turns on Cloud Sync with your other devices, free, and adds Plan for me. There is no password: we email you a 6-digit code.'",
                      "text-muted on raised 5.2:1 light, 6.9:1 dark"),
             contrast("account", "v'By continuing you agree to the Terms of Service and acknowledge the Privacy Policy.'",
                      "text-muted on raised 5.2:1 light, 6.9:1 dark"),

@@ -21,7 +21,7 @@ struct DevServerSpacesTests {
 
     func model(root: URL, prefs: UserDefaults, secrets: MemorySecrets) -> AppModel {
         AppModel(root: root, environment: BuildEnvironment(name: "dev", fixedAPI: base, feedbackURL: nil, platform: "macos"),
-                 secrets: secrets, prefs: prefs, features: .todoOnly(.session))
+                 secrets: secrets, prefs: prefs, features: .todoOnly(.session), automaticCloudSync: false)
     }
 
     /// Task titles the cloud has in one space (a fresh bootstrap read).
