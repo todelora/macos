@@ -8,9 +8,9 @@ import Foundation
 @MainActor
 public final class AdaptiveSyncDriver {
     /// Longest an upload waits while edits keep coming (multi-device debounce).
-    public static let maxUploadWait: TimeInterval = 10
+    nonisolated public static let maxUploadWait: TimeInterval = 10
     /// The existing schedule's regular interval (no policy): a sync every 5 minutes, as on Windows.
-    public static let legacyInterval: TimeInterval = 300
+    nonisolated public static let legacyInterval: TimeInterval = 300
 
     public private(set) var schedule: AdaptiveSchedule
     public let client: AdaptiveSyncClient
@@ -21,7 +21,7 @@ public final class AdaptiveSyncDriver {
     /// Jitter source (tests fix it).
     public var random: () -> Double = { Double.random(in: 0..<1) }
     /// Waits between stream reconnects (tests replace it).
-    public var delay: (TimeInterval) async -> Void = { seconds in try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) }
+    public var delay: (TimeInterval) async -> Void = { seconds in _ = try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) }
 
     public private(set) var foreground = true
     public private(set) var running = false
@@ -167,7 +167,7 @@ public final class AdaptiveSyncDriver {
             await tick()
             if Task.isCancelled || !running { return }
             let wait = min(max(nextWake().timeIntervalSince(now()), 0.2), 3600)
-            let nap = Task { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            let nap = Task { _ = try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             sleeper = nap
             await nap.value
             sleeper = nil
