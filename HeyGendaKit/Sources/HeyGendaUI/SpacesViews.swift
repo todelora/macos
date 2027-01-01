@@ -77,7 +77,7 @@ public struct SpacesCatalogue: View {
                     if let config, on {
                         Button("Open") { model.openSpaceRequest = .space(config.id) }.primaryButton()
                             .accessibilityLabel("Open \(name)")
-                        Button("Turn off") { model.attempt { try model.workspace.disableSpace(config.id) } }
+                        Button("Turn off") { model.attempt { _ = try model.workspace.disableSpace(config.id) } }
                             .accessibilityLabel("Turn off \(name)")
                     } else {
                         Button(config == nil ? "Turn on" : "Turn on again") {
@@ -250,7 +250,7 @@ struct SpaceDashboardView: View {
         .spaceDeleteDialog($deleting) { model.openSpaceRequest = .spaces }
         .alert("Rename Space", isPresented: $renaming) {
             TextField("Name", text: $renameText)
-            Button("Save") { model.attempt { try model.workspace.renameSpace(config.id, renameText) } }
+            Button("Save") { model.attempt { _ = try model.workspace.renameSpace(config.id, renameText) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Leave it empty to use “\(SpaceRules.templateName(config.template))”.") }
     }
@@ -460,7 +460,7 @@ struct SpaceDashboardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Space.s) {
                         Button {
-                            model.attempt { try model.workspace.setSpaceItemAchieved(row.item.id, row.item.achievedUtc == nil) }
+                            model.attempt { _ = try model.workspace.setSpaceItemAchieved(row.item.id, row.item.achievedUtc == nil) }
                         } label: {
                             Image(systemName: row.achieved ? "checkmark.seal.fill" : "seal").foregroundStyle(row.achieved ? p.task : p.muted)
                                 .touchTarget()
@@ -520,7 +520,7 @@ struct SpaceDashboardView: View {
                 Menu("Mark a repeating task as a routine") {
                     ForEach(repeating) { t in
                         Button(t.title) {
-                            model.attempt { try model.workspace.addSpaceItem(config.id, type: SpaceRules.routine) { $0.title = t.title; $0.taskIds = [t.id] } }
+                            model.attempt { _ = try model.workspace.addSpaceItem(config.id, type: SpaceRules.routine) { $0.title = t.title; $0.taskIds = [t.id] } }
                         }
                     }
                 }
@@ -566,9 +566,9 @@ struct SpaceDashboardView: View {
         VStack(alignment: .leading, spacing: Space.s) {
             SectionHeader("This Space")
             Toggle("Show progress (done out of all tasks)", isOn: Binding(get: { config.showProgress },
-                                                                         set: { v in model.attempt { try model.workspace.setSpaceShowProgress(config.id, v) } }))
+                                                                         set: { v in model.attempt { _ = try model.workspace.setSpaceShowProgress(config.id, v) } }))
             Toggle("Show in the navigation", isOn: Binding(get: { config.pinned },
-                                                           set: { v in model.attempt { try model.workspace.setSpacePinned(config.id, v) } }))
+                                                           set: { v in model.attempt { _ = try model.workspace.setSpacePinned(config.id, v) } }))
             HStack(spacing: Space.s) {
                 Button("Rename…") { renameText = config.name ?? ""; renaming = true }.accessibilityLabel("Rename \(name)")
                 if config.pinned {
@@ -787,7 +787,7 @@ struct SpaceCarryOverSheet: View {
                 if !candidates.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Carry over") {
-                            model.attempt { try model.workspace.carryOver(config.id, approved: candidates.map(\.id).filter(selected.contains)) }
+                            model.attempt { _ = try model.workspace.carryOver(config.id, approved: candidates.map(\.id).filter(selected.contains)) }
                             dismiss()
                         }
                         .disabled(selected.isEmpty)

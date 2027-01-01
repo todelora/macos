@@ -315,7 +315,7 @@ public struct TodoNavigation: View {
                 item(.space(c.id), NavRow(symbol: SpaceRules.symbol(c.template), title: SpaceRules.displayName(c), count: model.openCount(inSpace: c.id), touch: touch)) {
                     Button("Move up") { model.workspace.moveSpace(c.id, by: -1) }.disabled(i == 0)
                     Button("Move down") { model.workspace.moveSpace(c.id, by: 1) }.disabled(i == pinned.count - 1)
-                    Button("Remove from the navigation") { model.attempt { try model.workspace.setSpacePinned(c.id, false) } }
+                    Button("Remove from the navigation") { model.attempt { _ = try model.workspace.setSpacePinned(c.id, false) } }
                 }
                 .padding(.leading, touch ? 0 : Space.m)
             }
