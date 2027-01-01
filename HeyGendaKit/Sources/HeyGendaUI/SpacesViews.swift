@@ -85,7 +85,7 @@ public struct SpacesCatalogue: View {
                     if c.isActive {
                         Button("Open") { model.openSpaceRequest = .space(c.id) }.primaryButton().accessibilityLabel("Open \(name)")
                         if SpaceRules.isKnown(c) {
-                            Button("Archive") { model.attempt { try model.workspace.disableSpace(c.id) } }.accessibilityLabel("Archive \(name)")
+                            Button("Archive") { model.attempt { _ = try model.workspace.disableSpace(c.id) } }.accessibilityLabel("Archive \(name)")
                         }
                     } else if SpaceRules.isKnown(c) {
                         Button("Restore") {
