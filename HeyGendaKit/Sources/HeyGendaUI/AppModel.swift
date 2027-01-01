@@ -164,6 +164,8 @@ public final class AppModel {
     /// that drive the merge step by step.
     public let automaticCloudSync: Bool
     @ObservationIgnored private var autoRetry: Task<Void, Never>?
+    @ObservationIgnored private var resolving: Task<Void, Error>?
+    @ObservationIgnored private var autoRunning: Task<AutoSyncOutcome, Never>?
     let prefs: UserDefaults
     let secrets: SecretStore
     public let notifier: NotificationScheduler
@@ -653,6 +655,19 @@ public final class AppModel {
     /// tried again in 15 minutes. Never throws.
     @discardableResult
     public func autoSync(chosen: Bool) async -> AutoSyncOutcome {
+        // One at a time (sign-in, start-up and Settings can ask together): a later ask waits for the running one and
+        // takes its answer, unless the user chose Cloud Sync (a sign-in, Turn on), which then runs as chosen.
+        if let running = autoRunning {
+            let answer = await running.value
+            if !chosen { return answer }
+        }
+        let task = Task { await self.autoSyncOnce(chosen: chosen) }
+        autoRunning = task
+        defer { autoRunning = nil }
+        return await task.value
+    }
+
+    private func autoSyncOnce(chosen: Bool) async -> AutoSyncOutcome {
         guard api.signedIn, let start = api.session else { return .signedOut }
         if start.syncEnabled { autoRetry?.cancel(); return .alreadyOn }
         let entry = partitions.active
@@ -747,6 +762,16 @@ public final class AppModel {
     /// incomplete (AL1-SPEC-0022 §13) and no space is known here yet, the account stays signed in without a space,
     /// says so plainly and tries again later; nothing is created and nothing on this device changes.
     func resolveSpace(attempt: Int = 0) async throws {
+        // One resolution at a time: start-up, sign-in and Cloud Sync's own start can ask together, and two answers of
+        // "no space yet" would make two Personal spaces (BL-102).
+        if let running = resolving { return try await running.value }
+        let task = Task { try await self.resolveSpaceOnce(attempt: attempt) }
+        resolving = task
+        defer { resolving = nil }
+        try await task.value
+    }
+
+    private func resolveSpaceOnce(attempt: Int) async throws {
         guard var info = api.session else { return }
         let space: APIClient.Space
         do {
