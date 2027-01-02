@@ -218,6 +218,13 @@ The sidebar has a Spaces section (the catalogue, then the pinned Spaces); the fi
 screenshots show it. Needs the owner's Mac: turning Spaces on and off, the poster, a dashboard with VoiceOver and the
 keyboard, My Year carry-over, and two devices enabling the same Space offline against DEV.
 
+## Private Spaces (BL-094, 2027-01-02)
+
+Written on Windows and built and tested on GitHub-hosted macOS runners only; the Swift quality gate ran in CI, not
+locally. The claim runs once per start inside the sync run (after the push, before the pull), so a provisioned Space
+appears with that run's pull; nothing on this Mac can create one. Needs the owner's Mac: a claim against DEV with an
+operator assignment for the test address, the Private Spaces list, Archive and Restore, Export… and the final Delete.
+
 ## Known gaps
 
 Nested note folders UI, loading pasted web pictures, repeating events (no contract field),

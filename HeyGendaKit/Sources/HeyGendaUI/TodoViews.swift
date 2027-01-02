@@ -656,8 +656,11 @@ struct AttachmentRow: View {
                 if !FileSniffer.isRisky(attachment.fileName) {
                     Button("Open") { open(local) }.buttonStyle(.plain).foregroundStyle(p.accent)
                 }
-                ShareLink(item: local) { Image(systemName: "square.and.arrow.up") }.buttonStyle(.plain).foregroundStyle(p.accent)
-                    .accessibilityLabel("Share \(attachment.fileName)")
+                // Private Space content stays out of sharing sheets (BL-094).
+                if !model.isPrivateSpaceTask(task.id) {
+                    ShareLink(item: local) { Image(systemName: "square.and.arrow.up") }.buttonStyle(.plain).foregroundStyle(p.accent)
+                        .accessibilityLabel("Share \(attachment.fileName)")
+                }
             } else if attachment.sha256 != nil, model.fileLimits.access == .unavailable {
                 // The plan has no attachments: the cloud copy can't be downloaded here (T18).
                 Text("Not on this device").font(.app(.caption)).foregroundStyle(p.muted)

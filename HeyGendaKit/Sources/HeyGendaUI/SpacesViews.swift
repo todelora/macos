@@ -1,5 +1,6 @@
 import HeyGendaKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Todelora Spaces (BL-091, backend ADR 0010): the catalogue and one Space's dashboard, shared by the Mac and the
 // iPhone. Same screens and copy as Windows `SpacesPane`. Nothing here creates, completes or reschedules a task unless
@@ -10,6 +11,13 @@ public extension AppModel {
     var pinnedSpaces: [SpaceConfig] {
         spaceConfigs.filter { $0.isActive && $0.pinned && (SpaceRules.isKnown($0) || SpaceRules.isPrivate($0)) }
             .sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    }
+
+    /// A task linked to a Private Space's tag or one of its category tags (BL-094), from the loaded state.
+    func isPrivateSpaceTask(_ taskId: String) -> Bool {
+        let tags = Set(spaceConfigs.filter(SpaceRules.isPrivate).flatMap { [$0.tagId] + $0.categories.map(\.tagId) })
+        guard !tags.isEmpty else { return false }
+        return tagLinks.contains { $0.objectType == SpaceRules.taskObject && $0.objectRef == taskId && tags.contains($0.tagId) }
     }
 
     /// Open tasks in a Space (the navigation count), from the loaded tasks and links.
@@ -39,6 +47,7 @@ public struct SpacesCatalogue: View {
                     ForEach(SpaceRules.templates) { t in card(t) }
                 }
                 .accessibilityElement(children: .contain).accessibilityLabel("Available Spaces")
+                privateSpaces
                 let unknown = model.spaceConfigs.filter { !SpaceRules.isKnown($0) && !SpaceRules.isPrivate($0) }
                 if !unknown.isEmpty {
                     SectionHeader("From a newer version")
@@ -56,6 +65,41 @@ public struct SpacesCatalogue: View {
             .padding(.vertical, Space.l)
         }
         .spaceDeleteDialog($deleting)
+    }
+
+    /// The person's Private Spaces (BL-094): set up for their account by Todelora, never created here, so there is no
+    /// "Turn on" for them. Each can be opened (or restored when archived), archived and deleted.
+    @ViewBuilder var privateSpaces: some View {
+        let list = model.spaceConfigs.filter(SpaceRules.isPrivate)
+            .sorted { ($0.isActive ? 0 : 1, $0.position, $0.createdUtc, $0.id) < ($1.isActive ? 0 : 1, $1.position, $1.createdUtc, $1.id) }
+        if !list.isEmpty {
+            SectionHeader("Private Spaces")
+            Text("Only you can see these. They were set up for your account; you can rename, archive, export or delete them.")
+                .font(.app(.subheadline)).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
+            ForEach(list) { c in
+                let name = SpaceRules.displayName(c)
+                HStack(spacing: Space.s) {
+                    Image(systemName: SpaceRules.symbol(c.template)).foregroundStyle(p.accent).accessibilityHidden(true)
+                    Text(name + (c.isActive ? "" : " · archived")).foregroundStyle(p.text).lineLimit(1)
+                    Spacer()
+                    if c.isActive {
+                        Button("Open") { model.openSpaceRequest = .space(c.id) }.primaryButton().accessibilityLabel("Open \(name)")
+                        if SpaceRules.isKnown(c) {
+                            Button("Archive") { model.attempt { _ = try model.workspace.disableSpace(c.id) } }.accessibilityLabel("Archive \(name)")
+                        }
+                    } else if SpaceRules.isKnown(c) {
+                        Button("Restore") {
+                            model.attempt { let r = try model.workspace.restoreSpace(c.id); model.openSpaceRequest = .space(r.id) }
+                        }
+                        .primaryButton()
+                        .accessibilityLabel("Restore \(name)")
+                    }
+                    Button("Delete…", role: .destructive) { deleting = c }.accessibilityLabel("Delete the \(name) Space")
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(name), private\(c.isActive ? "" : ", archived")")
+            }
+        }
     }
 
     func card(_ t: SpaceTemplate) -> some View {
@@ -123,7 +167,12 @@ struct SpaceDeleteDialog: ViewModifier {
             }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: {
-            Text("Its goals, milestones, routines and reflections are deleted. Your tasks and tags stay in their lists, My Day and Planned. To keep everything, turn it off instead.")
+            if let d = deleting, SpaceRules.isPrivate(d) {
+                // Final: a deleted Private Space is never issued again (backend ADR 0011).
+                Text("Delete the private \(name) Space for good? It cannot be restored or set up again; its goals and reflections are deleted. Your tasks and tags stay in their lists, My Day and Planned. Export it first to keep a copy, or archive it instead.")
+            } else {
+                Text("Its goals, milestones, routines and reflections are deleted. Your tasks and tags stay in their lists, My Day and Planned. To keep everything, turn it off instead.")
+            }
         }
     }
 }
@@ -141,7 +190,10 @@ public struct SpaceScreen: View {
     }
 
     public var body: some View {
-        if let config = model.spaceConfigs.first(where: { $0.id == spaceId }), config.isActive, SpaceRules.templateFor(config) != nil {
+        if let config = model.spaceConfigs.first(where: { $0.id == spaceId }), config.isActive, SpaceRules.templateFor(config) == nil,
+           SpaceRules.isPrivate(config) {
+            PrivateReadOnlySpace(config: config, selection: $selection, compact: compact)
+        } else if let config = model.spaceConfigs.first(where: { $0.id == spaceId }), config.isActive, SpaceRules.templateFor(config) != nil {
             if config.onboardingCompletedUtc == nil {
                 SpacePoster(config: config, compact: compact)
             } else {
@@ -200,6 +252,7 @@ struct SpaceDashboardView: View {
     @State private var deleting: SpaceConfig?
     @State private var renaming = false
     @State private var renameText = ""
+    @State private var exporting = false
 
     enum ItemSheet: Identifiable {
         case goal(String), reflection
@@ -214,6 +267,8 @@ struct SpaceDashboardView: View {
     }
 
     var name: String { SpaceRules.displayName(config) }
+
+    static let privateNote = "Private: tasks here are not shown in notification previews, not counted in usage statistics and not used for suggestions."
 
     func content(_ dash: SpaceDashboard) -> some View {
         ScrollView {
@@ -248,6 +303,9 @@ struct SpaceDashboardView: View {
             SpaceCarryOverSheet(config: config, year: dash.year).environment(model).environment(\.palette, p).preferredColorScheme(model.theme.colorScheme)
         }
         .spaceDeleteDialog($deleting) { model.openSpaceRequest = .spaces }
+        // The owner of a Private Space takes a copy of its tasks: a to-do export that imports again; nothing leaves the Mac.
+        .fileExporter(isPresented: $exporting, document: JSONFile(json: .object(model.workspace.exportSpace(config.id))), contentType: .json,
+                      defaultFilename: SpaceDashboardView.exportName(config)) { _ in }
         .alert("Rename Space", isPresented: $renaming) {
             TextField("Name", text: $renameText)
             Button("Save") { model.attempt { _ = try model.workspace.renameSpace(config.id, renameText) } }
@@ -366,8 +424,7 @@ struct SpaceDashboardView: View {
             taskSection("Appointments and checks coming up", dash.upcoming)
             routines(dash)
             taskSection("Other open tasks", later)
-            Text("Private: tasks here are not shown in notification previews, not counted in usage statistics and not used for suggestions.")
-                .font(.app(.caption)).foregroundStyle(p.muted)
+            Text(SpaceDashboardView.privateNote).font(.app(.caption)).foregroundStyle(p.muted)
         case "family":
             taskSection("Coming up in the next 14 days", dash.upcoming)
             goals(dash, "Milestones", type: SpaceRules.milestone)
@@ -382,6 +439,13 @@ struct SpaceDashboardView: View {
             reflections(dash)
             Button("Carry unfinished plans into \(String(dash.year + 1))…") { carrying = true }
                 .accessibilityLabel("Review unfinished plans of \(String(dash.year)) to carry into \(String(dash.year + 1))")
+        case "todelora":
+            Text("Only you can see this Space. " + SpaceDashboardView.privateNote).font(.app(.caption)).foregroundStyle(p.muted)
+            taskSection("Coming up in the next 14 days", dash.upcoming)
+            bars("By workstream", dash.categories)
+            goals(dash, "Goals and milestones", type: SpaceRules.goal)
+            taskSection("All open tasks", later)
+            reflections(dash)
         default:
             taskSection("Coming up in the next 14 days", dash.upcoming)
             bars("By category", dash.categories)
@@ -488,6 +552,13 @@ struct SpaceDashboardView: View {
         }
     }
 
+    /// "Todelora-tasks.json": the Space's name with characters a file name cannot have replaced.
+    static func exportName(_ config: SpaceConfig) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
+        let safe = String(SpaceRules.displayName(config).unicodeScalars.map { bad.contains($0) ? "-" : Character($0) }).trimmingCharacters(in: .whitespaces)
+        return (safe.isEmpty ? "space" : safe) + "-tasks.json"
+    }
+
     func goalDetail(_ row: SpaceGoalRow) -> String {
         var parts: [String] = []
         if let p = row.item.period, let m = p.month {
@@ -580,13 +651,25 @@ struct SpaceDashboardView: View {
                         .accessibilityLabel("Move \(name) down in the navigation")
                 }
             }
-            HStack(spacing: Space.s) {
-                Button("Turn off") { model.attempt { try model.workspace.disableSpace(config.id); model.openSpaceRequest = .spaces } }
-                    .accessibilityLabel("Turn off \(name)")
-                Button("Delete…", role: .destructive) { deleting = config }.accessibilityLabel("Delete the \(name) Space")
+            if SpaceRules.isPrivate(config) {
+                // A Private Space is the owner's to rename, archive, export and delete; never turned on from the catalogue.
+                HStack(spacing: Space.s) {
+                    Button("Archive") { model.attempt { try model.workspace.disableSpace(config.id); model.openSpaceRequest = .spaces } }
+                        .accessibilityLabel("Archive \(name)")
+                    Button("Export…") { exporting = true }.accessibilityLabel("Export the tasks of \(name)")
+                    Button("Delete…", role: .destructive) { deleting = config }.accessibilityLabel("Delete the \(name) Space")
+                }
+                Text("Archiving hides it and keeps everything; restore it from Spaces. Deleting is final. Its tasks always stay in their lists.")
+                    .font(.app(.caption)).foregroundStyle(p.muted)
+            } else {
+                HStack(spacing: Space.s) {
+                    Button("Turn off") { model.attempt { try model.workspace.disableSpace(config.id); model.openSpaceRequest = .spaces } }
+                        .accessibilityLabel("Turn off \(name)")
+                    Button("Delete…", role: .destructive) { deleting = config }.accessibilityLabel("Delete the \(name) Space")
+                }
+                Text("Turning a Space off hides it and keeps everything. Its tasks always stay in their lists.")
+                    .font(.app(.caption)).foregroundStyle(p.muted)
             }
-            Text("Turning a Space off hides it and keeps everything. Its tasks always stay in their lists.")
-                .font(.app(.caption)).foregroundStyle(p.muted)
         }
         .padding(.top, Space.l)
     }
@@ -796,5 +879,48 @@ struct SpaceCarryOverSheet: View {
             }
         }
         .macSheetFrame(minWidth: 480, minHeight: 420)
+    }
+}
+
+/// A Private Space of a template this version does not know (BL-094): its name and tasks, read-only (no Space changes),
+/// and it can still be deleted. Its tasks are ordinary tasks and open as usual.
+struct PrivateReadOnlySpace: View {
+    @Environment(\.palette) var p
+    @Environment(AppModel.self) var model
+    let config: SpaceConfig
+    @Binding var selection: String?
+    let compact: Bool
+    @State private var deleting: SpaceConfig?
+
+    var body: some View {
+        let _ = model.revision
+        let tasks = model.workspace.tasks(inSpace: config.id)
+        let name = SpaceRules.displayName(config)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.l) {
+                Text(name).appFont(compact ? 28 : 22, .bold).foregroundStyle(p.text).accessibilityAddTraits(.isHeader)
+                Text("Only you can see this Space. It comes from a newer version of Todelora, so it is read-only here; update the app to change it. " + SpaceDashboardView.privateNote)
+                    .font(.app(.subheadline)).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
+                section("Open tasks", tasks.filter { !$0.completed })
+                section("Done", Array(tasks.filter(\.completed).sorted { ($0.completedUtc ?? .distantPast) > ($1.completedUtc ?? .distantPast) }.prefix(10)))
+                if tasks.isEmpty { Text("No tasks on this Mac yet.").foregroundStyle(p.muted) }
+                Button("Delete…", role: .destructive) { deleting = config }.accessibilityLabel("Delete the \(name) Space")
+            }
+            .padding(.horizontal, compact ? Space.screen : Space.l)
+            .padding(.vertical, Space.l)
+        }
+        .spaceDeleteDialog($deleting) { model.openSpaceRequest = .spaces }
+    }
+
+    @ViewBuilder func section(_ title: String, _ tasks: [TodoTask]) -> some View {
+        if !tasks.isEmpty {
+            VStack(alignment: .leading, spacing: Space.s) {
+                SectionHeader(title)
+                ForEach(tasks) { t in
+                    TaskRow(task: t, selected: selection == t.id) { selection = t.id }
+                        .onTapGesture { selection = t.id }
+                }
+            }
+        }
     }
 }
