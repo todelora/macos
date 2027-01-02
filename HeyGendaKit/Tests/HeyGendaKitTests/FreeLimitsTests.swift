@@ -24,11 +24,11 @@ final class LimitCloud: HTTPTransport, @unchecked Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url!.path
         if request.httpMethod == "PUT", path.hasPrefix("/v1/note-assets/") {
-            let full = lock.withLock { pictureUploads += 1; return storageFull }
+            let full: Bool = lock.withLock { pictureUploads += 1; return storageFull }
             return full ? reply(request, 507, LimitCloud.quota) : reply(request, 201, [:])
         }
         if request.httpMethod == "POST", path == "/v1/sync/push" {
-            let (whole, tasks) = lock.withLock { pushes += 1; return (pushFull, tasksFull) }
+            let (whole, tasks): (Bool, Bool) = lock.withLock { pushes += 1; return (pushFull, tasksFull) }
             if whole { return reply(request, 507, LimitCloud.quota) }
             if tasks {
                 let body = try JSONValue.parse(request.httpBody!).object!
