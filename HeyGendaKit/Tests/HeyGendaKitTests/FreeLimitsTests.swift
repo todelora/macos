@@ -61,8 +61,16 @@ private extension Array {
     }
 }
 
-private func limitedDevice(_ cloud: LimitCloud) -> (Workspace, SyncEngine) {
-    let ws = try! memoryWorkspace()
+/// `directory`: a store on disk, for files (pictures are kept next to the database, not in memory).
+private func limitedDevice(_ cloud: LimitCloud, directory: URL? = nil) -> (Workspace, SyncEngine) {
+    let ws: Workspace
+    if let directory {
+        let store = try! Store(directory: directory)
+        store.postsChanges = false
+        ws = Workspace(store: store, now: { Instant.parse("2026-11-21T10:00:00Z")! }, zone: TimeZone(identifier: "Europe/Berlin")!)
+    } else {
+        ws = try! memoryWorkspace()
+    }
     let secrets = MemorySecrets()
     let api = APIClient(baseURLs: [URL(string: "http://127.0.0.1:9")!], secrets: secrets, transport: cloud, platform: "macos")
     secrets.set("a1r_test", for: "refresh_token")
@@ -118,8 +126,10 @@ struct FreeLimitsTests {
     }
 
     @Test func aPictureOverTheStorageStaysLocalAndIsNotUploadedAgain() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("a1-limits-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
         let cloud = LimitCloud(FakeCloud())
-        let (ws, sync) = limitedDevice(cloud)
+        let (ws, sync) = limitedDevice(cloud, directory: dir)
         await sync.enable(tenantId: "s")
         cloud.storageFull = true
         let picture = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + Array(repeating: UInt8(9), count: 64))
