@@ -205,7 +205,8 @@ public actor SyncEngine {
         } else if e.code == "ENTITLEMENT_REQUIRED" {
             let readOnly = e.body?.string("entitlement_state") == "read_only"
             set(readOnly ? .readOnlyPlan : .planRequired,
-                readOnly ? "The plan ended: cloud data is read-only. New changes stay on this device." : "Cloud Sync needs a paid plan for this space. Your data stays on this device.")
+                readOnly ? "The plan ended: cloud data is read-only. New changes stay on this device."
+                    : "Cloud Sync is not available for this account on this server yet. Your data stays on this device, and Todelora tries again later.")
         } else if e.code == "UNAUTHENTICATED" || e.code == "REFRESH_INVALID" || e.code == "REFRESH_REUSED" || e.status == 401 {
             set(.authRequired, "Sign in again to resume Cloud Sync. Nothing was deleted.")
         } else if e.code == "TENANT_NOT_FOUND" {

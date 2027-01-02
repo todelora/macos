@@ -11,6 +11,8 @@ final class AccountsCloud: HTTPTransport, @unchecked Sendable {
         let id: String, type: String
         var name: String
         var paid = true
+        /// `features.sync` in the entitlements (nil: not stated, as before D-048).
+        var syncOffered: Bool?
         var records: [String: Rec] = [:] // "kind/id"
         var log: [(seq: Int, key: String)] = []
         var receipts: [String: JSONObject] = [:]
@@ -32,6 +34,9 @@ final class AccountsCloud: HTTPTransport, @unchecked Sendable {
     var filesBusy = false
     /// The server fails every push with 500 (a server rejection mid-merge).
     var pushFails = false
+    /// `POST /v1/tenants` makes the account's Personal space (an account that has none yet).
+    var createsPersonal = false
+    private(set) var tenantCreates: [JSONObject] = []
     private(set) var requests: [(user: String?, tenant: String?, call: String)] = []
     private(set) var pushes: [(tenant: String, mutations: [JSONObject])] = []
 
@@ -135,12 +140,20 @@ final class AccountsCloud: HTTPTransport, @unchecked Sendable {
         case ("GET", "/v1/tenants"):
             return (200, ["tenants": .array(mine.map { id in .object(["id": .string(id), "type": .string(spaces[id]!.type), "name": .string(spaces[id]!.name), "role": .string(spaces[id]!.type == "personal" ? "owner" : "member")]) })], nil, false)
         case ("POST", "/v1/tenants"):
-            return error(409, "UNEXPECTED_CREATE")
+            guard createsPersonal else { return error(409, "UNEXPECTED_CREATE") }
+            tenantCreates.append(body)
+            let id = "t-" + user
+            if spaces[id] == nil { spaces[id] = Space(id: id, type: "personal") }
+            if !(members[user] ?? []).contains(id) { members[user, default: []].insert(id, at: 0) }
+            return (201, ["id": .string(id), "type": "personal", "name": "My space"], nil, false)
         default: break
         }
         guard let tenant, mine.contains(tenant), let s = spaces[tenant] else { return error(404, "TENANT_NOT_FOUND") }
         switch (method, path) {
-        case ("GET", "/v1/me/entitlements"): return (200, ["paid": .bool(s.paid)], nil, false)
+        case ("GET", "/v1/me/entitlements"):
+            var rights: JSONObject = ["paid": .bool(s.paid)]
+            if let offered = s.syncOffered { rights["features"] = ["sync": .bool(offered)] }
+            return (200, rights, nil, false)
         case ("GET", "/v1/task-files/limits"):
             return (200, ["attachments": .string(s.paid ? "available" : "unavailable"), "max_file_bytes": 26_214_400, "max_per_task": 10, "quota_bytes": 0, "space_used_bytes": 0], nil, false)
         case ("GET", "/v1/sync/bootstrap"):
