@@ -89,7 +89,10 @@ public struct TagsSettings: View {
                                 Button("None") { model.workspace.setTagColor(tag.id, nil) }
                                 ForEach(TagRules.colors, id: \.self) { c in Button(c.capitalized) { model.workspace.setTagColor(tag.id, c) } }
                             }
-                            Button("Delete…", role: .destructive) { deleting = tag }
+                            Button("Delete…", role: .destructive) {
+                                // A tag a Space uses stays (the cloud refuses it too): say so instead of asking.
+                                if let use = model.workspace.spaceUse(ofTag: tag.id) { model.show(use) } else { deleting = tag }
+                            }
                         } label: { Image(systemName: "ellipsis.circle").foregroundStyle(p.muted) }
                             .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Actions for tag \(tag.name)")
                     }

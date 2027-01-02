@@ -1,7 +1,7 @@
 import XCTest
 
 /// Automated accessibility audits (FEATURE-MAP SET-ACC-01, BL-070; AL1-SPEC-0014 UI quality gate "accessibility"):
-/// `performAccessibilityAudit()` with every audit type on the main window in To-do (My Day, Planned) and Settings
+/// `performAccessibilityAudit()` with every audit type on the main window in To-do (My Day, Planned, Spaces, a Space) and Settings
 /// (Features, Account, About), in the light and the dark theme, on the synthetic fixtures (HEYGENDA_FIXTURES=1: fixed
 /// clock, temporary data, in-memory secrets). The issues of each screen are collected and reported in one failure per
 /// test, so a CI run names all of them at once (screen, audit type, element).
@@ -16,6 +16,9 @@ final class AccessibilityAuditTests: XCTestCase {
     static let todo: [Screen] = [
         Screen(name: "my-day", env: ["HEYGENDA_MODULE": "todo", "HEYGENDA_SELECT": "My Day"]) { $0.taskCard("Send the workshop agenda") },
         Screen(name: "planned", env: ["HEYGENDA_MODULE": "todo", "HEYGENDA_SELECT": "Planned"]) { $0.buttons["Previous month"] },
+        // Todelora Spaces (BL-091): the catalogue and the Home dashboard.
+        Screen(name: "spaces", env: ["HEYGENDA_MODULE": "todo", "HEYGENDA_SELECT": "Spaces"]) { $0.descendants(matching: .any)["space-card-home"] },
+        Screen(name: "space-home", env: ["HEYGENDA_MODULE": "todo", "HEYGENDA_SELECT": "space:sp_home"]) { $0.descendants(matching: .any)["space-composer"] },
     ]
     static let settings: [Screen] = [
         Screen(name: "features", env: ["HEYGENDA_MODULE": "todo", "HEYGENDA_SETTINGS": "features"]) { $0.descendants(matching: .any)["FeatureMail"] },

@@ -24,6 +24,8 @@ for theme in light dark; do
   shot $theme todo-only-my-day todo "My Day" "" todo
   shot $theme settings-features todo "" features todo
   shot $theme planned todo "Planned"
+  shot $theme spaces todo "Spaces"
+  shot $theme space-home todo "space:sp_home"
   shot $theme list-launch todo "Close the books"
   shot $theme task-detail-attachment-tags todo "Send the workshop agenda"
   shot $theme notes-editor-table-picture notes "Weekend in Lyon"

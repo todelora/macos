@@ -142,8 +142,10 @@ public struct TodoNavigation: View {
             if model.nav.listsFirst {
                 myLists(listCounts)
                 views(counts)
+                spacesSection
             } else {
                 views(counts)
+                spacesSection
                 myLists(listCounts)
             }
             sharedLists
@@ -184,6 +186,9 @@ public struct TodoNavigation: View {
         // A list joined from an invitation (or created) opens here, on the Mac and in the iPhone's Lists tab.
         .onAppear(perform: openRequested)
         .onChange(of: model.shared.openRequest) { _, _ in openRequested() }
+        .onChange(of: model.openSpaceRequest) { _, _ in
+            if let s = model.openSpaceRequest { model.openSpaceRequest = nil; open(s) }
+        }
         .task(id: model.session?.userId) { if model.api.signedIn { await model.shared.refresh() } }
     }
 
@@ -218,7 +223,8 @@ public struct TodoNavigation: View {
         for g in model.groups where !g.collapsed { lists += model.lists(inGroup: g.id).map { TaskSource.list($0.id) } }
         let more = model.nav.moreOpen ? model.nav.moreViews.map { TaskSource.view($0) } : []
         let shared = model.api.signedIn ? model.shared.lists.map { TaskSource.shared($0.id) } : []
-        return (model.nav.listsFirst ? lists + views : views + lists) + shared + more
+        let spaces = [TaskSource.spaces] + model.pinnedSpaces.map { TaskSource.space($0.id) }
+        return (model.nav.listsFirst ? lists + views + spaces : views + spaces + lists) + shared + more
     }
 
     #if os(macOS)
@@ -291,6 +297,28 @@ public struct TodoNavigation: View {
             Button("Hide") { model.nav = model.nav.hiding(v) }
             Divider()
             Button("Customize navigation…") { settings(.navigation) }
+        }
+    }
+
+    // MARK: Spaces
+
+    /// Todelora Spaces (BL-091): the catalogue, then the pinned Spaces in their order (Windows' sidebar, Android's
+    /// navigation destination).
+    var spacesSection: some View {
+        Section {
+            item(.spaces, NavRow(symbol: "square.grid.2x2", title: "Spaces", touch: touch)) {
+                Button("Open Spaces") { open(.spaces) }
+            }
+            ForEach(model.pinnedSpaces) { c in
+                let pinned = model.pinnedSpaces
+                let i = pinned.firstIndex(where: { $0.id == c.id }) ?? 0
+                item(.space(c.id), NavRow(symbol: SpaceRules.symbol(c.template), title: SpaceRules.displayName(c), count: model.openCount(inSpace: c.id), touch: touch)) {
+                    Button("Move up") { model.workspace.moveSpace(c.id, by: -1) }.disabled(i == 0)
+                    Button("Move down") { model.workspace.moveSpace(c.id, by: 1) }.disabled(i == pinned.count - 1)
+                    Button("Remove from the navigation") { model.attempt { _ = try model.workspace.setSpacePinned(c.id, false) } }
+                }
+                .padding(.leading, touch ? 0 : Space.m)
+            }
         }
     }
 
@@ -478,6 +506,8 @@ public struct TodoNavigation: View {
             case .view(let v): return "nav-view-" + v.key
             case .list(let l): return "nav-list-" + l
             case .shared(let l): return "nav-shared-" + l
+            case .spaces: return "nav-spaces"
+            case .space(let id): return "nav-space-" + id
             }
         }()
         #if os(macOS)

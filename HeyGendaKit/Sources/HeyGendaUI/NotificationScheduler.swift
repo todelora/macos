@@ -8,6 +8,23 @@ import UserNotifications
 public final class NotificationScheduler: ReminderScheduler, @unchecked Sendable {
     /// Lock-screen privacy: only "Todelora reminder" is shown (on by default, like Android).
     public var privacy = true
+    /// Tasks of a sensitive Space (Health, a Private Space): their reminders never show the task (BL-091 privacy).
+    private var sensitive: Set<String> = []
+    private let lock = NSLock()
+
+    /// Sets the tasks of sensitive Spaces; returns the ids that joined or left the set (to plan again).
+    @discardableResult
+    public func setSensitive(_ ids: Set<String>) -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        let changed = ids.symmetricDifference(sensitive)
+        sensitive = ids
+        return changed
+    }
+
+    public func isSensitive(_ taskId: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return sensitive.contains(taskId)
+    }
     private var center: UNUserNotificationCenter? {
         // Notifications need an app bundle: unit tests (`xctest`, which on the iOS Simulator has a bundle identifier but
         // asserts in `current()`) and command-line runs get none.
@@ -26,10 +43,11 @@ public final class NotificationScheduler: ReminderScheduler, @unchecked Sendable
         return await center.notificationSettings().authorizationStatus == .denied
     }
 
-    private func content(title: String, body: String, category: String, route: String) -> UNMutableNotificationContent {
+    private func content(title: String, body: String, category: String, route: String, hidden: Bool = false) -> UNMutableNotificationContent {
         let c = UNMutableNotificationContent()
-        c.title = privacy ? "Todelora reminder" : title
-        if !privacy { c.body = body }
+        let hide = privacy || hidden
+        c.title = hide ? "Todelora reminder" : title
+        if !hide { c.body = body }
         c.sound = .default
         c.threadIdentifier = category
         c.userInfo = ["route": route]
@@ -48,10 +66,11 @@ public final class NotificationScheduler: ReminderScheduler, @unchecked Sendable
         cancel(taskId: task.id)
         guard !task.completed else { return }
         let now = LocalDateTime(Date())
+        let hidden = isSensitive(task.id)
         for r in task.reminders {
             guard let at = r.at, at > now else { continue }
             let req = UNNotificationRequest(identifier: "task.\(task.id).\(r.id)",
-                                            content: content(title: task.title, body: task.dueDate.map { "Due " + Format.mediumDate($0) } ?? "Reminder", category: "task", route: "alondra1://task/\(task.id)"),
+                                            content: content(title: task.title, body: task.dueDate.map { "Due " + Format.mediumDate($0) } ?? "Reminder", category: "task", route: "alondra1://task/\(task.id)", hidden: hidden),
                                             trigger: trigger(at: at))
             center.add(req)
         }

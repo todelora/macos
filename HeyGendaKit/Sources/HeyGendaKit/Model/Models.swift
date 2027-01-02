@@ -1,17 +1,28 @@
 import Foundation
 
 /// Synced object kinds, named as on the wire (`resource_type` in /v1/sync). The order is the push order:
-/// parents first, tags after everything they can label, links last (same as Android and Windows).
+/// parents first, tags after everything they can label, links after tags, Spaces after their tags (same as Windows).
 public enum Kind: String, CaseIterable, Sendable, Codable {
     case group, list, task
     case noteFolder = "note_folder"
     case note, event, tag
     case tagLink = "tag_link"
+    /// Todelora Spaces (BL-091): a configuration references its tag, an item its Space.
+    case spaceConfig = "space_config"
+    case spaceItem = "space_item"
 
     /// Key of the object inside a record envelope (`{id, version, …, task: {...}}`).
     public var envelopeKey: String { rawValue }
 
     public var pushOrder: Int { Kind.allCases.firstIndex(of: self)! }
+
+    public var isSpace: Bool { self == .spaceConfig || self == .spaceItem }
+
+    /// Where an outbox item goes in a push: `pushOrder`, except that deleting a Space goes before deleting tags, so a tag
+    /// the deleted Space used is no longer in use when its deletion arrives (TAG_IN_USE otherwise).
+    public func pushRank(deleted: Bool) -> Int {
+        deleted && isSpace ? Kind.tag.pushOrder * 2 - 1 : pushOrder * 2
+    }
 }
 
 public enum Ids {
