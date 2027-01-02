@@ -341,25 +341,33 @@ struct SpaceDashboardView: View {
                     .onSubmit(addTask)
                     .accessibilityLabel("New task in \(name)")
                     .accessibilityIdentifier("space-composer")
-                if !dash.template.categories.isEmpty {
-                    Picker("Category", selection: $newCategory) {
-                        Text("No category").tag(String?.none)
-                        ForEach(dash.template.categories, id: \.self) { Text(SpaceRules.categoryName($0)).tag(String?.some($0)) }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                    .accessibilityLabel("Category")
-                }
+                if !compact { categoryPicker(dash) }
                 Button("Add", action: addTask).disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityLabel("Add the task to \(name)")
             }
             .padding(.horizontal, Space.l)
             .frame(minHeight: 48)
             .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(p.raised))
+            // On the iPhone the category menu gets its own row, so the task field keeps room for its placeholder
+            // ("Add a task to Home" was cut to "Add a task…" on a 375-point screen).
+            if compact { categoryPicker(dash) }
             Button("Add existing tasks…") { picking = true }
                 .buttonStyle(.plain).foregroundStyle(p.accent)
                 .accessibilityLabel("Add existing tasks to \(name)")
+        }
+    }
+
+    /// The category of the next task added here; the template's categories, or nothing when it has none.
+    @ViewBuilder func categoryPicker(_ dash: SpaceDashboard) -> some View {
+        if !dash.template.categories.isEmpty {
+            Picker("Category", selection: $newCategory) {
+                Text("No category").tag(String?.none)
+                ForEach(dash.template.categories, id: \.self) { Text(SpaceRules.categoryName($0)).tag(String?.some($0)) }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            .accessibilityLabel("Category")
         }
     }
 
