@@ -28,10 +28,10 @@ extension AccessibilityAuditTests {
                        reason: "contrast: false reading, tokens pass (\(tokens)), see strategy DOCUMENTATION_GAPS")
     }
 
-    static let todoScreens = ["my-day", "planned"]
+    static let todoScreens = ["my-day", "planned", "spaces", "space-home"]
     static let settingsScreens = ["features", "account", "about"]
 
-    static let exclusions: [AuditExclusion] = everyScreen + todoPanes + settingsColumns + single + weekdays + settingsTexts
+    static let exclusions: [AuditExclusion] = everyScreen + todoPanes + settingsColumns + single + weekdays + settingsTexts + spacesTexts
 
     // Containers SwiftUI and AppKit create around our views; a name set on the views inside does not reach them.
     static let everyScreen: [AuditExclusion] = (todoScreens + settingsScreens).flatMap { s -> [AuditExclusion] in [
@@ -42,8 +42,9 @@ extension AccessibilityAuditTests {
     static let todoPanes: [AuditExclusion] = todoScreens.flatMap { s -> [AuditExclusion] in [
             drawn(s, .sufficientElementDescription, "t3@10,117,324x579", "HSplitView pane hosting the sidebar"),
             drawn(s, .sufficientElementDescription, "t3@335,117,679x579", "HSplitView pane hosting the task list"),
-            drawn(s, .sufficientElementDescription, "t3@24,254,304x24", "sidebar List section-header row (My lists)"),
-            drawn(s, .sufficientElementDescription, "t3@24,519,304x19", "sidebar List section-header row (Shared lists)"),
+            // Below the Spaces section of the sidebar (BL-091), which moved them down.
+            drawn(s, .sufficientElementDescription, "t3@24,343,289x24", "sidebar List section-header row (My lists)"),
+            drawn(s, .sufficientElementDescription, "t3@24,608,289x19", "sidebar List section-header row (Shared lists)"),
         ] }
     static let settingsColumns: [AuditExclusion] = settingsScreens.flatMap { s -> [AuditExclusion] in [
             drawn(s, .sufficientElementDescription, "t3@10,127,230x569", "NavigationSplitView sidebar column"),
@@ -85,5 +86,19 @@ extension AccessibilityAuditTests {
             contrast("about", "v'Environment'", "text on raised 10.9:1 light, 11.1:1 dark"),
             contrast("about", "v'0.1.0'", "text-muted on raised 5.2:1 light, 6.9:1 dark"),
             contrast("about", "v'dev'", "text-muted on raised 5.2:1 light, 6.9:1 dark"),
+        ]
+    // Todelora Spaces (BL-091): the catalogue cards and the Home dashboard, on the panel.
+    static let spacesTexts: [AuditExclusion] = [
+            drawn("space-home", .action, "'Category, Category'", "menu-style Picker pop-up without a press action"),
+            contrast("spaces", "v'Spaces gather tasks around a part of your life. A task can be in several Spaces and is still one task: completing or deleting it works as everywhere else. Turning a Space off hides it and deletes nothing.'",
+                     "text-muted on panel 5.8:1 light, 7.9:1 dark"),
+            contrast("spaces", "v'Wishes, experiences, hobbies and rest. No pressure and no overdue counts.'", "text-muted on panel 5.8:1 light, 7.9:1 dark"),
+            contrast("spaces", "v'Your ambitions, their milestones and the next step for each.'", "text-muted on panel 5.8:1 light, 7.9:1 dark"),
+            contrast("spaces", "v'Recurring chores, upcoming maintenance, repairs and bills.'", "text-muted on panel 5.8:1 light, 7.9:1 dark"),
+            contrast("spaces", "v'Appointments, preventive checks and routines. Kept private: no previews, no suggestions.'", "text-muted on panel 5.8:1 light, 7.9:1 dark"),
+            contrast("spaces", "v'Twelve months of plans, wishes, important dates and reflections.'", "text-muted on panel 5.8:1 light, 7.9:1 dark"),
+            contrast("spaces", "v'On'", "accent on panel 5.6:1 light, 8.4:1 dark"),
+            contrast("space-home", "v'Make home feel like home.'", "text-muted on panel 5.8:1 light, 7.9:1 dark"),
+            contrast("space-home", "v'Tomorrow'", "task row date, text-muted or accent on panel 5.6:1 light, 7.9:1 dark or more"),
         ]
 }
