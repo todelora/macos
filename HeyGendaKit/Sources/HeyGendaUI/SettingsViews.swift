@@ -209,6 +209,7 @@ struct AccountSettings: View {
                             .accessibilityIdentifier("cloud-sync-on")
                     }
                 }
+                if s.syncEnabled, let limits = CloudLimits.parse(model.entitlements) { CloudLimitsSection(limits: limits) }
                 if s.syncEnabled { SyncScheduleSection() }
                 Section {
                     Button("Sign out…") { confirmSignOut = true }
@@ -547,13 +548,14 @@ struct UsageSettings: View {
             if let e = model.entitlements {
                 Section("Your plan") {
                     LabeledContent("Plan", value: e.string("plan_name") ?? "—")
-                    ForEach((e.object("limits") ?? [:]).sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
+                    ForEach((e.object("limits") ?? [:]).filter { !CloudLimits.meteredKeys.contains($0.key) }.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
                         LabeledContent(k.replacingOccurrences(of: "_", with: " ").capitalized, value: v.int.map { "\($0)" } ?? "Limit not available")
                     }
-                    ForEach((e.object("usage") ?? [:]).sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
+                    ForEach((e.object("usage") ?? [:]).filter { !CloudLimits.meteredKeys.contains($0.key) }.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
                         LabeledContent("Used: " + k.replacingOccurrences(of: "_", with: " "), value: k.contains("bytes") ? Format.bytes(v.int ?? 0) : "\(v.int ?? 0)")
                     }
                 }
+                if let limits = CloudLimits.parse(e) { CloudLimitsSection(limits: limits) }
             } else {
                 Section { Text(model.api.signedIn ? "Loading…" : "Sign in to see your plan and usage.").foregroundStyle(p.muted) }
             }
@@ -571,6 +573,33 @@ struct UsageSettings: View {
             await model.refreshAccount()
             if model.api.signedIn { quota = try? await Planner(api: model.api).quota().quota }
         }
+    }
+}
+
+/// The Free plan's hosted-data limits and what is used (D-048, backend PLAN-LIM-01): hosted tasks and cloud storage,
+/// from the server's entitlements. Shown only when the plan has limits (Free); paid plans have none yet.
+struct CloudLimitsSection: View {
+    @Environment(\.palette) var p
+    let limits: CloudLimits
+    var body: some View {
+        Section("Cloud usage on Free") {
+            if let m = limits.tasks { meter("Tasks in the cloud", CloudLimits.tasksText(m), m, id: "cloud-usage-tasks") }
+            if let m = limits.storage { meter("Cloud storage", CloudLimits.storageText(m), m, id: "cloud-usage-storage") }
+            Text(limits.note).font(.app(.caption)).foregroundStyle(limits.reached ? p.danger : p.muted)
+                .accessibilityIdentifier("cloud-usage-note")
+        }
+    }
+
+    private func meter(_ title: String, _ text: String, _ m: CloudLimits.Meter, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(title, value: text)
+            ProgressView(value: m.fraction).tint(m.reached ? p.danger : p.progress)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(text + (m.reached ? ", limit reached" : m.nearly ? ", almost full" : ""))
+        .accessibilityIdentifier(id)
     }
 }
 

@@ -225,6 +225,16 @@ locally. The claim runs once per start inside the sync run (after the push, befo
 appears with that run's pull; nothing on this Mac can create one. Needs the owner's Mac: a claim against DEV with an
 operator assignment for the test address, the Private Spaces list, Archive and Restore, Export… and the final Delete.
 
+## Free plan limits (D-048, backend PLAN-LIM-01, 2027-01-02)
+
+Written on Windows and built and tested on GitHub-hosted macOS runners only; the Swift quality gate ran in CI, not
+locally. Settings shows the Free limits (10,000 hosted tasks, 50 MB) and their use from `GET /v1/me/entitlements`; paid
+plans (limits null) show nothing. A task or change the server rejects over a limit stays on this Mac, is listed in
+Sync issues with the server's message and is not sent again until it changes; a note picture or task file refused
+with `507` stays on this Mac and is not uploaded again; a whole push refused with `507` shows the server's message
+instead of "The cloud is busy". A refused picture is not retried automatically after room is freed (known gap).
+Needs the owner's Mac: a DEV account filled over the limit, Settings → Plans & usage and Account & Cloud.
+
 ## Known gaps
 
 Nested note folders UI, loading pasted web pictures, repeating events (no contract field),
