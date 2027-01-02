@@ -10,6 +10,14 @@ import HeyGendaKit
 @MainActor
 @Suite("Cloud Sync on at sign-in (BL-102)", .serialized)
 struct CloudSyncOnTests {
+    /// The notice names the device it runs on (`AppModel.syncOnNotice`): the kit tests also run on the iOS Simulator
+    /// (todelora/ios CI job kit-tests).
+    #if os(macOS)
+    static let thisDevice = "this Mac"
+    #else
+    static let thisDevice = "this iPhone"
+    #endif
+
     struct Device {
         let root: URL, prefs: UserDefaults, secrets: MemorySecrets
         var model: AppModel
@@ -45,7 +53,7 @@ struct CloudSyncOnTests {
 
         #expect(d.model.session?.syncEnabled == true)
         #expect(d.model.syncStatus.state == .synced, "\(d.model.syncStatus.message ?? "")")
-        #expect(d.model.toast == "Cloud Sync is on · 3 tasks from this Mac are now in your account")
+        #expect(d.model.toast == "Cloud Sync is on · 3 tasks from \(Self.thisDevice) are now in your account")
         for id in ids { #expect(cloud.space(personal).records["task/" + id] != nil) }
         #expect(d.model.workspace.store.outbox().isEmpty)
         let creates = cloud.creates(in: personal).count
@@ -71,7 +79,7 @@ struct CloudSyncOnTests {
         #expect(cloud.tenantCreates.count == 1)
         #expect(cloud.tenantCreates.first?.string("type") == "personal", "an explicit personal space, never another type")
         #expect(d.model.session?.syncEnabled == true)
-        #expect(d.model.toast == "Cloud Sync is on · 1 task from this Mac is now in your account")
+        #expect(d.model.toast == "Cloud Sync is on · 1 task from \(Self.thisDevice) is now in your account")
     }
 
     @Test func withoutAnAccountNothingSyncs() async throws {
