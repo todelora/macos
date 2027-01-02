@@ -214,6 +214,9 @@ public actor SyncEngine {
         } else if e.code == "TENANT_NOT_FOUND" {
             if var s = api.session, sessionSpace() != nil { s.syncEnabled = false; api.session = s }
             set(.errorPermanent, "You no longer have access to this space. Sync stopped; your local data is kept.")
+        } else if CloudLimits.isLimit(code: e.code) || e.status == 507 {
+            // A Free limit (D-048): the server's words; local data is kept and the next change or sync tries again.
+            set(.errorPermanent, "\(e.message) Your changes stay on this device.")
         } else if e.status >= 500 || e.status == 429 || e.status == 408 {
             set(.errorRetryable, "The cloud is busy. Todelora will retry.")
         } else {
@@ -491,7 +494,7 @@ public actor SyncEngine {
         default:
             try store.write { db in
                 // Tags: a duplicate name (merged after the pull) or a link to something gone. Nothing for the user to do.
-                if row.kind != .tag && row.kind != .tagLink {
+                if (row.kind != .tag && row.kind != .tagLink) || CloudLimits.isLimit(code: result.string("code")) {
                     let message = result.string("message") ?? "The cloud did not accept this change."
                     try Store.addIssue(row.kind, row.id, title: try self.title(row.kind, row.id, in: db),
                                        message: "Not synced: \(message) It is still on this device.", in: db)
@@ -756,9 +759,35 @@ public actor SyncEngine {
         let note = mutation.object("resource") ?? mutation.object("changes") ?? [:]
         for sha in (note.array("assets") ?? []).compactMap(\.string) {
             let row = try store.read { try Row.fetchOne($0, sql: "SELECT * FROM blobs WHERE purpose = 'note' AND sha256 = ?", arguments: [sha]) }
-            guard let row, (row["uploaded"] as Int64) == 0, let data = workspace.blobData(.notePicture, sha) else { continue }
-            _ = try await api.raw("PUT", "/v1/note-assets/\(sha)", body: data, contentType: row["mime"] ?? "application/octet-stream", tenant: tenant)
-            try store.write { try $0.execute(sql: "UPDATE blobs SET uploaded = 1 WHERE purpose = 'note' AND sha256 = ?", arguments: [sha]) }
+            guard let row, (row["uploaded"] as Int64) == 0, (row["error"] as String?) == nil, let data = workspace.blobData(.notePicture, sha) else { continue }
+            do {
+                _ = try await api.raw("PUT", "/v1/note-assets/\(sha)", body: data, contentType: row["mime"] ?? "application/octet-stream", tenant: tenant)
+                try store.write { try $0.execute(sql: "UPDATE blobs SET uploaded = 1 WHERE purpose = 'note' AND sha256 = ?", arguments: [sha]) }
+            } catch let e as APIError {
+                if SyncEngine.retryLater(e) { throw e }
+                // Refused for good (no room on the plan, too large): the picture stays on this device and is not sent
+                // again; the note still syncs, and Sync issues says why.
+                try refuse(.note, mutation.string("resource_id"), purpose: "note", sha: sha, e, what: "The picture")
+            }
+        }
+    }
+
+    /// Worth another try at the next sync: offline, signed out, a plan gate, or a busy server. Not a plan limit
+    /// (`507 STORAGE_QUOTA_EXCEEDED`, `422 LIMIT_REACHED`) or a file the server will never take.
+    static func retryLater(_ e: APIError) -> Bool {
+        if CloudLimits.isLimit(code: e.code) || e.status == 507 { return false }
+        return e.isNetwork || e.status == 401 || e.status == 403 || e.status >= 500 || e.status == 429 || e.status == 408
+    }
+
+    /// Marks a picture or file as refused (never uploaded again) and, for a plan limit, lists it in Sync issues with the
+    /// server's message.
+    private func refuse(_ kind: Kind, _ id: String?, purpose: String, sha: String, _ e: APIError, what: String) throws {
+        try store.write { db in
+            try db.execute(sql: "UPDATE blobs SET error = ? WHERE purpose = ? AND sha256 = ?", arguments: [e.message, purpose, sha])
+            if let id, CloudLimits.isLimit(code: e.code) || e.status == 507 {
+                try Store.addIssue(kind, id, title: try self.title(kind, id, in: db),
+                                   message: "Not synced: \(e.message) \(what) is still on this device.", in: db)
+            }
         }
     }
 
@@ -772,9 +801,9 @@ public actor SyncEngine {
                 _ = try await api.raw("PUT", "/v1/task-files/\(sha)", body: data, contentType: "application/octet-stream", tenant: tenant)
                 try store.write { try $0.execute(sql: "UPDATE blobs SET uploaded = 1 WHERE purpose = 'task' AND sha256 = ?", arguments: [sha]) }
             } catch let e as APIError {
-                if e.isNetwork || e.status == 401 || e.status == 403 || e.status >= 500 || e.status == 429 || e.status == 408 { throw e }
+                if SyncEngine.retryLater(e) { throw e }
                 // Refused for good (too large, no room): the task still syncs; the user sees why on the task.
-                try store.write { try $0.execute(sql: "UPDATE blobs SET error = ? WHERE purpose = 'task' AND sha256 = ?", arguments: [e.message, sha]) }
+                try refuse(.task, mutation.string("resource_id"), purpose: "task", sha: sha, e, what: "The file")
             }
         }
     }
